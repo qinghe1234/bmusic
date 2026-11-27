@@ -1,0 +1,36 @@
+# 工作区里其它项目一律不进仓库（本仓库只收 bmusic）
+/*
+!/.gitignore
+!/LICENSE
+!/README.md
+!/DOCKER.md
+!/Dockerfile
+!/docker-compose.yml
+!/.dockerignore
+!/.env.example
+!/start.sh
+!/stop.sh
+!/bmusic/
+!/docs/
+
+# 运行时产物与密钥
+bmusic/config.json
+bmusic/__pycache__/
+__pycache__/
+*.pyc
+.env
+data/
+music/
+*.mp3
+*.flac
+*.m4a
+*.wav
+*.opus
+
+# 备份文件
+*.bak
+*.bak-*
+
+# 系统
+.DS_Store
+._*

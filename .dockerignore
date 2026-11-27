@@ -1,0 +1,12 @@
+# 本地配置里有 SESSDATA，绝不能进镜像
+bmusic/config.json
+
+**/__pycache__
+**/*.pyc
+**/._*
+.git
+.gitignore
+*.log
+data/
+music/
+.DS_Store

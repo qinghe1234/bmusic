@@ -1,0 +1,1433 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bmusic · B站音乐下载</title>
+<style>
+  /* 播放三角的重心补偿 */
+  svg.icplay{transform:translateX(8.457%)}
+
+  :root{
+    --bg:#0c0e12; --bg2:#101319;
+    --panel:#161a22; --panel2:#1c2129; --panel3:#242b36;
+    --line:#252c38; --line2:#3a4250;
+    --text:#e4e8ee; --text2:#b0b9c4; --dim:#9aa4b2; --faint:#7a8492;
+    --accent:#00a1d6; --accent2:#fb7299;
+    --ok:#3fb950; --err:#f85149;
+    --r-s:6px; --r-m:10px; --r-l:14px;
+    --shadow-sm:0 2px 8px rgba(0,0,0,.25);
+    --shadow-md:0 4px 20px rgba(0,0,0,.35);
+    --shadow-lg:0 12px 40px rgba(0,0,0,.5);
+    --ease:cubic-bezier(.22,.68,0,1);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font:13px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",Arial,sans-serif;
+    padding-bottom:var(--dockspace, 40px);
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent);text-decoration:none}
+  ::selection{background:rgba(0,161,214,.3)}
+  ::-webkit-scrollbar{width:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+  ::-webkit-scrollbar-thumb:hover{background:var(--dim)}
+
+  /* ---- Header ---- */
+  header{
+    position:sticky; top:0; z-index:20;
+    backdrop-filter:blur(20px) saturate(1.4);
+    background:rgba(12,14,18,.82);
+    border-bottom:1px solid var(--line);
+    padding:12px 24px;
+    display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+  }
+  .logo{
+    font-weight:800;font-size:18px;letter-spacing:1px;
+    background:linear-gradient(135deg,var(--accent),var(--accent2));
+    -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+    background-clip:text;
+  }
+  .logo b{font-weight:800}
+  .pathbox{
+    font-size:11px;color:var(--dim);display:flex;gap:8px;align-items:center;
+    flex-wrap:wrap;
+  }
+  .pathbox code{
+    background:var(--panel2);padding:3px 8px;border-radius:var(--r-s);
+    color:var(--text2);font-size:11px;
+    max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+
+  /* ---- Buttons ---- */
+  button{
+    font:inherit; cursor:pointer; border-radius:var(--r-s); border:1px solid var(--line);
+    background:var(--panel2); color:var(--text); padding:7px 14px;
+    transition:background .15s var(--ease), border-color .15s, color .15s, box-shadow .15s;
+    text-box: trim-both cap alphabetic; line-height:1;
+    -webkit-tap-highlight-color:transparent;
+  }
+  button:hover{background:var(--panel3);border-color:var(--line2)}
+  button:active{opacity:.8}
+  button.primary{
+    background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;
+    box-shadow:0 2px 8px rgba(0,161,214,.25);
+  }
+  button.primary:hover{background:#00b5ef;box-shadow:0 4px 16px rgba(0,161,214,.35)}
+  button:disabled{opacity:.35;cursor:not-allowed;box-shadow:none}
+
+  /* ---- Search ---- */
+  .searchbar{display:flex;gap:8px;flex:1;flex-wrap:wrap;min-width:280px}
+  .searchbar input{
+    flex:1;min-width:180px;font:inherit;padding:10px 14px;border-radius:var(--r-m);
+    border:1px solid var(--line);background:var(--panel);color:var(--text);outline:none;
+    transition:border-color .2s, box-shadow .2s;
+  }
+  .searchbar input::placeholder{color:var(--faint)}
+  .searchbar input:focus{
+    border-color:var(--accent);
+    box-shadow:0 0 0 3px rgba(0,161,214,.12);
+  }
+  select{
+    font:inherit;padding:9px 12px;border-radius:var(--r-m);border:1px solid var(--line);
+    background:var(--panel);color:var(--text);outline:none;
+    cursor:pointer;
+    -webkit-appearance:none;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%237e8896' d='M3 5l3 3 3-3'/%3E%3C/svg%3E");
+    background-repeat:no-repeat;background-position:right 10px center;
+    padding-right:28px;
+  }
+  select:focus{border-color:var(--accent)}
+  select option{background:var(--panel2);color:var(--text)}
+
+  /* ---- Main ---- */
+  main{padding:20px 24px;max-width:1400px;margin:0 auto}
+  .meta{
+    color:var(--dim);font-size:12px;margin:0 0 16px;
+    min-height:1.5em;
+  }
+  .grid{
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
+    gap:16px;
+  }
+
+  /* ---- Card ---- */
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--r-l);
+    overflow:hidden;cursor:pointer;position:relative;
+    transition:transform .2s var(--ease), border-color .2s, box-shadow .2s;
+  }
+  .card:hover{
+    transform:translateY(-3px);
+    border-color:var(--line2);
+    box-shadow:var(--shadow-md);
+  }
+  .card.sel{
+    border-color:var(--accent);
+    box-shadow:0 0 0 2px var(--accent), 0 4px 20px rgba(0,161,214,.15);
+  }
+  .thumb{aspect-ratio:16/9;background:#0a0c10;position:relative;overflow:hidden}
+  .thumb img{
+    width:100%;height:100%;object-fit:cover;display:block;
+    transition:transform .35s var(--ease);
+  }
+  .card:hover .thumb img{transform:scale(1.06)}
+  .thumb .dur{
+    position:absolute;right:6px;bottom:6px;
+    background:rgba(0,0,0,.75);backdrop-filter:blur(4px);
+    padding:2px 7px;border-radius:var(--r-s);font-size:10.5px;color:#fff;
+    font-variant-numeric:tabular-nums;
+  }
+  .thumb .play{
+    position:absolute;left:6px;bottom:6px;font-size:10.5px;
+    background:rgba(0,0,0,.75);backdrop-filter:blur(4px);
+    padding:2px 7px;border-radius:var(--r-s);color:var(--text2);
+    display:flex;align-items:center;gap:4px;
+  }
+  .thumb .pg{
+    position:absolute;left:6px;top:8px;font-size:10px;
+    background:var(--accent);padding:2px 8px;border-radius:var(--r-s);
+    color:#fff;font-weight:600;letter-spacing:.3px;
+  }
+  .card .body{padding:10px 12px 12px}
+  .card .t{
+    font-size:13px;line-height:1.45;height:2.9em;overflow:hidden;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+    color:var(--text);
+  }
+  .card .u{
+    font-size:11px;color:var(--dim);margin-top:6px;
+    display:flex;justify-content:space-between;gap:8px;
+  }
+  .card .u span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .card .u span:last-child{color:var(--faint);font-size:10px}
+  .check{
+    position:absolute;top:8px;right:8px;
+    min-width:24px;height:24px;padding:0 6px;border-radius:50%;
+    border:2px solid rgba(255,255,255,.6);background:rgba(0,0,0,.5);
+    display:grid;place-items:center;font-size:11px;color:#fff;
+    opacity:0;transition:opacity .2s, background .2s;
+    backdrop-filter:blur(4px);
+  }
+  .card:hover .check,.card.sel .check{opacity:1}
+  .card.sel .check{background:var(--accent);border-color:var(--accent)}
+  /* ---- Dock (底部悬浮) ---- */
+  .dock{
+    position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:40;
+    width:min(680px, calc(100vw - 32px));
+    display:flex;flex-direction:column;gap:8px;align-items:stretch;
+    max-height:calc(100vh - 120px);pointer-events:none;
+  }
+  .dock > *{pointer-events:auto}
+
+  /* ---- Player ---- */
+  .player{
+    width:100%;display:flex;align-items:center;gap:10px;
+    padding:10px 14px;border-radius:var(--r-l);
+    background:rgba(22,26,34,.96);
+    border:1px solid var(--line2);
+    box-shadow:var(--shadow-lg);
+    backdrop-filter:blur(20px);
+  }
+  .player.hide{display:none}
+  #pToggle{
+    width:36px;height:36px;border-radius:50%;border:none;flex:none;cursor:pointer;
+    background:var(--accent);color:#0b0d10;display:grid;place-items:center;
+    padding:0;line-height:0;box-sizing:border-box;
+    transition:background .15s, transform .1s;
+    box-shadow:0 2px 8px rgba(0,161,214,.3);
+  }
+  #pToggle:active{transform:scale(.92)}
+  #pToggle svg{width:16px;height:16px;fill:currentColor;display:block}
+  #pToggle.playing{box-shadow:0 0 0 3px rgba(0,161,214,.2),0 2px 10px rgba(0,161,214,.35)}
+  .player .pinfo{min-width:0;display:flex;flex-direction:column;gap:2px;flex:1}
+  .player .pinfo b{
+    font-size:13px;font-weight:600;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .player .pinfo span{
+    font-size:11px;color:var(--dim);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .player .pbar{
+    height:5px;border-radius:3px;background:var(--line2);
+    flex:0 1 200px;cursor:pointer;position:relative;
+    transition:height .15s;
+  }
+  .player .pbar:hover{height:7px}
+  #pFill{
+    height:100%;width:0;border-radius:2px;background:var(--accent);
+    transition:width .15s linear;
+  }
+  #pTime{
+    font-size:11px;color:var(--dim);
+    font-variant-numeric:tabular-nums;flex:none;
+    min-width:36px;text-align:right;
+  }
+  #pClose{
+    background:none;border:none;color:var(--faint);cursor:pointer;
+    font-size:14px;padding:4px 6px;flex:none;border-radius:var(--r-s);
+  }
+  #pClose:hover{color:var(--text);background:var(--panel3)}
+
+  /* ---- Card Preview Button ---- */
+  .card .pv{
+    position:absolute;left:6px;top:8px;width:28px;height:28px;border-radius:50%;
+    border:none;cursor:pointer;
+    background:rgba(10,12,16,.8);color:#fff;
+    display:grid;place-items:center;opacity:0;z-index:3;
+    backdrop-filter:blur(6px);
+    padding:0;line-height:0;box-sizing:border-box;
+    transition:opacity .15s, background .15s, transform .1s;
+  }
+  .card .pv svg{width:12px;height:12px;fill:currentColor;display:block}
+  .card .play{display:flex;align-items:center;gap:4px}
+  .card .play .pico{display:inline-flex}
+  .card .play .pico svg{width:8px;height:8px;fill:currentColor;display:block;opacity:.9}
+  .card:hover .pv{opacity:1}
+  .card .pv:hover{background:var(--accent);color:#0b0d10}
+  .card .pv:active{transform:scale(.9)}
+  .card .pv.on{opacity:1;background:var(--accent);color:#0b0d10;
+    box-shadow:0 0 0 2px rgba(0,161,214,.25)}
+  .pvload{
+    display:block;width:12px;height:12px;border-radius:50%;
+    border:1.5px solid rgba(255,255,255,.28);border-top-color:#fff;
+    animation:pvspin .7s linear infinite;
+  }
+  @keyframes pvspin{to{transform:rotate(360deg)}}
+
+  /* ---- Tasks Panel ---- */
+  .tasks{
+    width:100%;min-height:0;flex:1 1 auto;display:flex;flex-direction:column;
+    background:rgba(22,26,34,.96);
+    border:1px solid var(--line2);border-radius:var(--r-l);
+    box-shadow:var(--shadow-lg);backdrop-filter:blur(20px);
+    overflow:hidden;
+  }
+  .tasks-head{
+    display:flex;flex-direction:column;gap:8px;padding:12px 14px;
+    border-bottom:1px solid var(--line);font-size:12px;
+  }
+  .th-row{display:flex;align-items:center;gap:8px}
+  .th-row b{font-size:13px;font-weight:600}
+  .th-row .st{margin-left:auto}
+  #barFold{
+    flex:none;padding:2px 10px;font-size:14px;line-height:1;border-radius:var(--r-s);
+    background:var(--panel3);border:1px solid var(--line);
+  }
+  #barFold:hover{background:var(--line2)}
+  .th-act{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding-top:2px}
+  .th-act button{
+    padding:5px 10px;font-size:11px;border-radius:var(--r-s);
+    white-space:nowrap;
+  }
+  .tasks-body{
+    overflow:auto;padding:6px 14px 12px;min-height:0;
+  }
+  .tasks-body.hide{display:none}
+
+  /* ---- Folded Dock ---- */
+  .dock.fold #tasksWrap{display:none}
+  .dock.fold{align-items:center}
+  .dock.fold .player{width:100%}
+  .dockmini{
+    display:none;align-items:center;gap:6px;
+    height:36px;padding:0 16px;border-radius:18px;
+    border:1px solid var(--line2);
+    background:rgba(22,26,34,.96);color:var(--text);cursor:pointer;
+    white-space:nowrap;
+    box-shadow:var(--shadow-md);backdrop-filter:blur(16px);
+    font-size:12px;font-weight:600;line-height:1;
+    transition:background .15s, color .15s, border-color .15s;
+  }
+  .dock.fold .dockmini{display:flex}
+  .dockmini:hover{background:var(--accent);color:#0b0d10;border-color:var(--accent)}
+  .dockmini.hide{display:none}
+  .dockmini .mup{font-size:10px;opacity:.75}
+
+  /* ---- Quick Download Button ---- */
+  .card .qdl{
+    position:absolute;right:8px;bottom:8px;z-index:3;
+    padding:4px 12px;font-size:11px;border-radius:var(--r-s);cursor:pointer;
+    background:var(--accent);color:#fff;border:0;font-weight:600;
+    opacity:0;transform:translateY(4px);
+    transition:opacity .16s, transform .16s;
+    box-shadow:0 2px 10px rgba(0,161,214,.45);
+  }
+  .card:hover .qdl{opacity:1;transform:translateY(0)}
+  .card .qdl:hover{background:#0091c2}
+
+  /* ---- Naming Panel ---- */
+  #taskCount.hide{display:none}
+  #barTitle.picking{color:var(--accent)}
+  .naming{
+    display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;
+    font-size:11px;color:var(--dim);
+  }
+  .naming .opt{display:flex;flex-direction:column;gap:3px;align-items:stretch}
+  .naming .opt:only-child{grid-column:span 2}
+  .naming input[type=text],.naming #artistInput{
+    background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:var(--r-s);padding:5px 8px;font-size:11px;
+    transition:border-color .2s;
+  }
+  .naming input:focus{border-color:var(--accent)}
+  .naming select{
+    background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:var(--r-s);padding:5px 6px;font-size:11px;
+  }
+  .checks{
+    display:flex;gap:16px;align-items:center;flex-wrap:wrap;
+    font-size:11px;color:var(--dim);
+  }
+  .checks .fmtpick{gap:6px}
+  .checks .fmtpick select{
+    background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:var(--r-s);padding:4px 24px 4px 8px;font-size:11px;
+  }
+  .checks label{
+    display:flex;align-items:center;gap:6px;
+    cursor:pointer;white-space:nowrap;user-select:none;
+  }
+  .checks label:hover{color:var(--text2)}
+  .checks input{
+    accent-color:var(--accent);margin:0;
+    width:13px;height:13px;cursor:pointer;
+  }
+
+  /* ---- Modal ---- */
+  .mask{
+    position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:50;
+    display:none;place-items:center;padding:24px;backdrop-filter:blur(6px);
+  }
+  .mask.on{display:grid}
+  .modal{
+    background:var(--panel);border:1px solid var(--line2);border-radius:var(--r-l);
+    width:min(560px,100%);max-height:80vh;
+    display:flex;flex-direction:column;overflow:hidden;
+    box-shadow:var(--shadow-lg);
+  }
+  .modal h3{
+    margin:0;padding:16px 20px;font-size:14px;font-weight:600;
+    border-bottom:1px solid var(--line);
+  }
+  .modal h3 small{color:var(--dim);font-weight:400;display:block;margin-top:4px;font-size:11px}
+  .modal .list{overflow:auto;padding:8px 12px;flex:1}
+  .pit{
+    display:flex;gap:10px;align-items:center;padding:7px 10px;
+    border-radius:var(--r-s);cursor:pointer;font-size:12px;
+    transition:background .12s;
+  }
+  .pit:hover{background:var(--panel2)}
+  .pit.on{background:rgba(0,161,214,.12)}
+  .pit .n{color:var(--dim);font-size:11px;min-width:32px;text-align:right}
+  .pit .pt{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pit .d{color:var(--faint);font-size:11px}
+  .pit .bx{
+    width:16px;height:16px;border-radius:4px;
+    border:1.5px solid #4d5666;background:rgba(255,255,255,.035);
+    display:grid;place-items:center;font-size:10px;color:#fff;flex:none;
+    transition:background .12s, border-color .12s;
+  }
+  .pit:hover .bx{border-color:#5f6a7b}
+  .pit.on .bx{background:var(--accent);border-color:var(--accent)}
+  .modal .foot{
+    display:flex;gap:8px;padding:12px 20px;border-top:1px solid var(--line);
+    align-items:center;
+  }
+  .modal .foot .hint{color:var(--dim);font-size:11px;margin-right:auto}
+  .modal .form{overflow:auto;padding:16px 20px;display:flex;flex-direction:column;gap:12px}
+  .modal .form label{display:flex;flex-direction:column;gap:5px;font-size:11px;color:var(--dim)}
+  .modal .form label small{color:var(--faint);font-size:10px}
+  .modal .form input{
+    background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:var(--r-s);padding:8px 12px;font-size:12px;
+    transition:border-color .2s;
+  }
+  .modal .form input:focus{outline:none;border-color:var(--accent)}
+  .modal .preview{display:flex;gap:12px;align-items:center}
+  .modal .preview img{
+    width:80px;height:80px;object-fit:cover;border-radius:var(--r-s);
+    border:1px solid var(--line);background:var(--panel2);
+  }
+  .modal .preview img:not([src]){visibility:hidden}
+  .modal .preview .hint{font-size:11px;color:var(--dim);line-height:1.6}
+  .modal .foot .danger{color:var(--err);border-color:rgba(248,81,73,.3)}
+
+  /* ---- Candidates ---- */
+  .modal .cands{display:flex;flex-direction:column;gap:4px;max-height:200px;overflow:auto}
+  .modal .cands:empty{display:none}
+  .cand{
+    display:flex;gap:10px;align-items:center;padding:6px 8px;
+    border-radius:var(--r-s);background:var(--panel2);
+    cursor:pointer;border:1px solid transparent;
+    transition:background .12s, border-color .12s;
+  }
+  .cand:hover{background:rgba(0,161,214,.12);border-color:rgba(0,161,214,.3)}
+  .cand img{width:32px;height:32px;object-fit:cover;border-radius:var(--r-s);flex:none;background:var(--line)}
+  .cand .meta{flex:1;min-width:0}
+  .cand .meta b{
+    display:block;font-size:12px;color:var(--text);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .cand .meta span{font-size:11px;color:var(--dim)}
+  .cand .sametag{
+    font-style:normal;font-size:9px;margin-left:4px;padding:1px 5px;
+    border-radius:3px;background:rgba(255,196,0,.16);color:#ffc73a;
+    vertical-align:middle;
+  }
+  .cand .sc{font-size:10px;color:var(--faint);flex:none}
+
+  /* ---- Copy Fallback ---- */
+  .copybox{
+    position:fixed;right:16px;bottom:120px;z-index:60;
+    display:flex;gap:8px;align-items:center;padding:10px 12px;
+    border-radius:var(--r-m);background:var(--panel2);
+    border:1px solid var(--line2);box-shadow:var(--shadow-md);
+    font-size:11px;
+  }
+  .copybox span{color:var(--dim);white-space:nowrap}
+  .copybox input{
+    width:min(46vw,420px);padding:5px 8px;border-radius:var(--r-s);
+    border:1px solid var(--accent);background:var(--panel);color:var(--text);
+    font:inherit;font-size:11px;
+  }
+  .copybox button{padding:4px 10px;font-size:11px;border-radius:var(--r-s)}
+
+  /* ---- Empty State ---- */
+  .empty{padding:60px 20px;color:var(--dim);text-align:center;font-size:13px}
+  .emptyq{padding:16px 2px;color:var(--faint);font-size:12px;text-align:center}
+
+  /* ---- Inline Edit ---- */
+  .task-edit{
+    margin:2px 0 10px;padding:10px 12px;
+    border:1px solid rgba(0,161,214,.3);
+    border-radius:var(--r-m);background:rgba(0,161,214,.05);
+    display:flex;flex-direction:column;gap:8px;
+  }
+  .task-edit .te-row{display:flex;gap:8px;flex-wrap:wrap}
+  .task-edit input{
+    flex:1;min-width:100px;padding:6px 10px;border-radius:var(--r-s);
+    border:1px solid var(--line);background:var(--panel);color:var(--text);
+    font:inherit;font-size:12px;
+    transition:border-color .2s;
+  }
+  .task-edit input:focus{outline:none;border-color:var(--accent)}
+  .task-edit .te-foot{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .task-edit .te-foot button{padding:5px 10px;font-size:11px;border-radius:var(--r-s)}
+  .task-edit .te-hint{font-size:11px;color:var(--dim)}
+  .task-edit .te-cands{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
+  .task-edit .te-cands:empty{display:none}
+  .cand2{
+    flex:none;width:160px;display:flex;gap:6px;align-items:center;padding:5px 6px;
+    border-radius:var(--r-s);background:var(--panel2);
+    border:1px solid transparent;cursor:pointer;
+    transition:border-color .12s, background .12s;
+  }
+  .cand2:hover{border-color:rgba(0,161,214,.35);background:rgba(0,161,214,.1)}
+  .cand2 img{width:28px;height:28px;object-fit:cover;border-radius:var(--r-s);flex:none;background:var(--line)}
+  .cand2 .c2m{flex:1;min-width:0}
+  .cand2 .c2m b{
+    display:block;font-size:11px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .cand2 .c2m span{
+    font-size:10px;color:var(--dim);display:block;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .cand2 .c2s{font-size:9px;color:var(--faint);flex:none}
+  .cand2 .sametag{
+    font-style:normal;font-size:9px;margin-left:4px;padding:0 4px;
+    border-radius:3px;background:rgba(255,196,0,.16);color:#ffc73a;
+  }
+
+  /* ---- Task Row ---- */
+  .task{
+    display:grid;grid-template-columns:1fr auto;gap:5px 10px;
+    align-items:center;padding:10px 0;
+    border-bottom:1px solid rgba(255,255,255,.045);font-size:12px;
+  }
+  .task:last-child{border-bottom:none}
+  .task .name{
+    grid-column:1/-1;overflow:hidden;text-overflow:ellipsis;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+    color:var(--text);line-height:1.45;
+  }
+  .task .bar{
+    grid-column:1/-1;margin-top:1px;
+    height:4px;background:var(--line);border-radius:2px;overflow:hidden;
+  }
+  .task .bar i{
+    display:block;height:100%;width:0;background:var(--accent);
+    border-radius:3px;transition:width .3s var(--ease);
+  }
+  .task.done .bar i{background:var(--ok)}
+  .task.error .bar i{background:var(--err);width:100%!important}
+  .task .st{font-size:10.5px;color:var(--dim);text-align:left;letter-spacing:.2px}
+  .task.done .st{color:var(--ok)}
+  .task.error .st{color:var(--err)}
+  /* 同歌已在库里：不算新下载，进度条与文字都压暗 */
+  .task.skip .st{color:var(--dim)}
+  .task.skip .bar{opacity:.45}
+  .task.skip .bar i{background:var(--line2)}
+  .task .acts{grid-column:2;justify-self:end;display:flex;gap:2px}
+  .x{
+    background:none;border:none;color:var(--faint);padding:2px 6px;
+    font-size:14px;border-radius:var(--r-s);
+    transition:color .15s, background .15s;
+  }
+  .x:hover{color:var(--text);background:var(--panel3)}
+  .st{font-size:11px;color:var(--dim);text-align:right}
+
+  /* ---- Spinner ---- */
+  .spin{
+    display:inline-block;width:14px;height:14px;border:2px solid var(--line2);
+    border-top-color:var(--accent);border-radius:50%;
+    animation:s .7s linear infinite;vertical-align:-2px;
+  }
+  @keyframes s{to{transform:rotate(360deg)}}
+  .fmtpick{display:flex;gap:6px;align-items:center;font-size:11px;color:var(--dim)}
+
+  /* ---- Login ---- */
+  #btnLogin.on{color:#7ee787;border-color:rgba(126,231,135,.3);background:rgba(126,231,135,.08)}
+  #btnLogin.off{color:#e3a008;border-color:rgba(227,160,8,.3);background:rgba(227,160,8,.08)}
+
+  /* ---- Responsive ---- */
+  /* 中窄屏：logo 与右侧按钮同行，搜索整条落到第二行，避免 logo 被挤下去 */
+  @media (max-width:840px){
+    header{padding:10px 14px;gap:10px}
+    .logo{font-size:17px;letter-spacing:.5px}
+    .pathbox{order:2;margin-left:auto;gap:6px}
+    .pathbox code{display:none}
+    .searchbar{order:3;flex:1 1 100%;min-width:0}
+    .searchbar input{padding:9px 12px}
+    main{padding:14px}
+    /* 窄屏面板别占满整行，留出两侧信息流 */
+    .dock{width:min(560px, calc(100vw - 24px))}
+  }
+  @media (max-width:720px){
+    .dock{width:calc(100vw - 24px)}
+    header{padding:10px 14px}
+    main{padding:14px 14px}
+    .grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+    .card .t{font-size:12px}
+    .card .u{font-size:10px}
+    .searchbar input{min-width:140px}
+  }
+  @media (max-height:660px){
+    .dock{max-height:calc(100vh - 96px)}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">b<b>♪</b>music</div>
+  <div class="searchbar">
+    <input id="q" placeholder="搜歌名 / 歌手，或直接粘贴视频链接、BV 号 → 回车即下载" autocomplete="off">
+    <button id="btnPaste" title="从剪贴板读取链接并下载">📋 粘贴链接</button>
+    <select id="order">
+      <option value="">综合排序</option>
+      <option value="click">按播放量</option>
+      <option value="pubdate">按最新</option>
+      <option value="stow">按收藏</option>
+    </select>
+    <button class="primary" id="btnSearch">搜索</button>
+  </div>
+  <div class="pathbox">
+    <code id="outdir">…</code>
+    <button id="btnOpenDir">打开目录</button>
+    <button id="btnLogin" title="填入浏览器里的 SESSDATA，可解锁大会员画质音质、避开风控">🔑 未登录</button>
+  </div>
+</header>
+
+<main>
+  <div class="meta" id="meta"></div>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty">输入关键词，从 B 站把音乐抽成 mp3 / flac / m4a</div>
+</main>
+
+<div class="dock" id="dock">
+<div class="player hide" id="player">
+  <button id="pToggle" title="播放 / 暂停"></button>
+  <div class="pinfo">
+    <b id="pTitle">—</b>
+    <span id="pMeta"></span>
+  </div>
+  <div class="pbar" id="pBar"><div id="pFill"></div></div>
+  <span id="pTime">0:00</span>
+  <button id="pClose" title="关闭">✕</button>
+  <audio id="paudio" preload="none"></audio>
+</div>
+
+<div class="tasks" id="tasksWrap">
+  <div class="tasks-head">
+    <div class="th-row">
+      <b id="barTitle">下载队列</b>
+      <span id="taskCount" class="st"></span>
+      <button id="barFold" title="收起面板（收到右下角）">—</button>
+    </div>
+    <div class="naming">
+      <label class="opt" title="留空则用 B 站 UP 主名。多个歌手用「、」连接">
+        艺术家
+        <input id="artistInput" placeholder="留空 = UP 主" autocomplete="off">
+      </label>
+      <label class="opt" title="文件名后缀标记：_SQ 无损 / _HQ 有损">
+        标记
+        <select id="tagMode">
+          <option value="auto">自动 _SQ/_HQ</option>
+          <option value="sq">一律 _SQ</option>
+          <option value="hq">一律 _HQ</option>
+          <option value="off">不加标记</option>
+        </select>
+      </label>
+    </div>
+    <div class="checks">
+      <span class="fmtpick">
+        格式
+        <select id="fmt">
+          <option value="mp3">MP3 320k</option>
+          <option value="flac">FLAC 无损</option>
+          <option value="m4a">M4A / AAC</option>
+          <option value="wav">WAV</option>
+        </select>
+      </span>
+      <label title="从视频标题里自动抠歌名和歌手（推荐）">
+        <input type="checkbox" id="autoGuess"> 自动识别歌名
+      </label>
+      <label title="在歌曲同目录额外存一份 cover.jpg">
+        <input type="checkbox" id="saveCover"> 另存 cover.jpg
+      </label>
+    </div>
+    <div class="th-act">
+      <button class="primary" id="btnDl" disabled>下载所选 (0)</button>
+      <button id="btnUnsel" style="display:none">取消选择</button>
+      <button id="btnAuto" title="联网查 QQ 音乐 / iTunes / 网易云，把队列里和保存目录里的歌都按真实信息改名">🔍 全部识别</button>
+      <button id="btnClear">清空已完成</button>
+    </div>
+  </div>
+  <div class="tasks-body" id="tasksBody"></div>
+</div>
+<button class="dockmini hide" id="dockMini" title="展开下载队列"><span>下载队列</span><span id="miniN">0</span><span class="mup">▴</span></button>
+</div>
+
+<div class="mask" id="mask">
+  <div class="modal">
+    <h3 id="mTitle">选择分 P</h3>
+    <div class="list" id="mList"></div>
+    <div class="foot">
+      <span class="hint" id="mHint"></span>
+      <button id="mAll">全选</button>
+      <button id="mNone">全不选</button>
+      <button class="primary" id="mOk">添加</button>
+      <button id="mCancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let results = [], polling = null;
+const picked = new Map();          // key = bvid#part -> {bvid, part, title, author}
+const pagesCache = new Map();      // bvid -> pages 数据
+let mState = null;                 // 弹层当前上下文
+
+const esc = s => (s||'').replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const playStr = n => { n = Number(n)||0; return n >= 10000 ? (n/10000).toFixed(1)+'万' : String(n); };
+// 图片统一走 /api/img 代理：浏览器直接请求 B 站图床会带本站 Referer，被防盗链挡成 403
+const thumbUrl = p => p ? '/api/img?w=320&url=' + encodeURIComponent(p) : '';
+const imgUrl = p => p ? '/api/img?url=' + encodeURIComponent(p) : '';
+
+function toast(msg){
+  $('#meta').innerHTML = msg;
+}
+
+// ---------------------------------------------------------------- 链接识别
+const LOOKS_LIKE_LINK = t =>
+  /BV[0-9A-Za-z]{10}/.test(t) || /b23\.tv|bilibili\.com|bili2233|bili\.tv/i.test(t);
+
+function addPick(data, page){
+  const pages = data.pages || [];
+  const pg = pages.find(p => p.page === page);
+  const multi = pages.length > 1;
+  const title = (multi && pg)
+    ? `${data.title} - P${page} ${pg.part || ''}`.trim()
+    : data.title;
+  picked.set(data.bvid + '#' + page,
+    {bvid: data.bvid, part: page, title, author: data.author});
+  syncDl();
+}
+
+// 把链接 / BV 号解析出来直接下载
+async function quickDownload(text){
+  $('#meta').innerHTML = '<span class="spin"></span> 解析链接…';
+  let r;
+  try{
+    r = await fetch('/api/resolve?url=' + encodeURIComponent(text)).then(x => x.json());
+  }catch(e){ toast('请求失败：' + e); return; }
+  if(r.error){ toast('解析失败：' + r.error); return; }
+
+  const item = {bvid: r.bvid, title: r.title, author: r.author, pic: r.pic,
+                duration: r.duration || '', play: 0, _pages: r.pages};
+  results = [item];
+  pagesCache.set(r.bvid, r);
+  $('#empty').style.display = 'none';
+  render();
+
+  // 1) 链接自带 ?p=N  -> 直接下这一 P
+  if(r.page){
+    addPick(r, r.page);
+    toast(`识别到 P${r.page} · ${esc(r.title)} → 下载 ${$('#fmt').value.toUpperCase()}`);
+    return startDownload();
+  }
+  // 2) 多 P 合集，得让用户挑
+  if(r.pages && r.pages.length > 1){
+    toast(`多 P 视频（共 ${r.pages.length} 个），请选择要下的分 P`);
+    return openPicker(item, r);
+  }
+  // 3) 单 P -> 直接下
+  addPick(r, 1);
+  toast(`${esc(r.title)} → 下载 ${$('#fmt').value.toUpperCase()}`);
+  return startDownload();
+}
+
+// ---------------------------------------------------------------- 搜索
+async function doSearch(){
+  const q = $('#q').value.trim();
+  if(!q) return;
+
+  // 直接贴链接 / BV 号 -> 跳过搜索，解析后立刻下载
+  if(LOOKS_LIKE_LINK(q)) return quickDownload(q);
+
+  $('#meta').innerHTML = '<span class="spin"></span> 搜索中…';
+  $('#grid').innerHTML = '';
+  $('#empty').style.display = 'none';
+  try{
+    const r = await fetch(`/api/search?q=${encodeURIComponent(q)}&order=${$('#order').value}`).then(r=>r.json());
+    if(r.error){ toast('出错：'+r.error); return; }
+    results = r.items || [];
+    render();
+    toast(`“${q}” 共约 ${r.total} 个结果 · 点卡片勾选，多 P 视频会弹选集`);
+  }catch(e){ toast('请求失败：'+e); }
+}
+
+function selCount(bvid){
+  let n = 0;
+  for(const k of picked.keys()) if(k.startsWith(bvid+'#')) n++;
+  return n;
+}
+
+function render(){
+  const g = $('#grid');
+  g.innerHTML = '';
+  if(!results.length){
+    $('#empty').style.display='block';
+    $('#empty').textContent = '没搜到，换个关键词试试';
+    return;
+  }
+  results.forEach(it => {
+    const n = selCount(it.bvid);
+    const el = document.createElement('div');
+    el.className = 'card' + (n?' sel':'');
+    el.dataset.bvid = it.bvid;
+    const pgBadge = it._pages && it._pages.length > 1
+      ? `<div class="pg" style="left:auto;right:6px;top:8px">${it._pages.length} P</div>` : '';
+    el.innerHTML = `
+      <div class="thumb">
+        ${it.pic?`<img loading="lazy" referrerpolicy="no-referrer" src="${thumbUrl(it.pic)}" onerror="this.style.display='none'">`:''}
+        ${it.duration?`<div class="dur">${it.duration}</div>`:''}
+        ${it.play?`<div class="play"><span class="pico">${ICON.play}</span>${playStr(it.play)}</div>`:''}
+        ${pgBadge}
+        <div class="check">${n? (n>1?'✓'+n:'✓') : ''}</div>
+        <button class="pv" title="先听一下，不用下载">${ICON.play}</button>
+        <button class="qdl" title="只下这一首（合集会自动下第 1P）">⬇ 下载</button>
+      </div>
+      <div class="body">
+        <div class="t">${esc(it.title)}</div>
+        <div class="u"><span>${esc(it.author)}</span><span>${it.bvid}</span></div>
+      </div>`;
+    el.querySelector('.pv').onclick = ev => { ev.stopPropagation(); togglePreview(it); };
+    el.querySelector('.qdl').onclick = ev => { ev.stopPropagation(); quickPick(it); };
+    el.onclick = () => onCard(it);
+    g.appendChild(el);
+  });
+}
+
+// ---------------------------------------------------------------- 卡片点击
+async function onCard(it){
+  let data = pagesCache.get(it.bvid);
+  if(!data){
+    it._loading = true;
+    try{
+      data = await fetch('/api/pages?bvid='+it.bvid).then(r=>r.json());
+      if(data.error){ alert('取信息失败：'+data.error); return; }
+      pagesCache.set(it.bvid, data);
+    }catch(e){ alert('网络错误：'+e); return; }
+  }
+  it._pages = data.pages;
+
+  const n = selCount(it.bvid);
+  if(n){                                        // 已选过 → 取消该视频全部
+    for(const k of [...picked.keys()]) if(k.startsWith(it.bvid+'#')) picked.delete(k);
+    render(); syncDl(); return;
+  }
+
+  if(data.pages && data.pages.length > 1){
+    openPicker(it, data);
+  }else{
+    const part = (data.pages && data.pages[0] && data.pages[0].page) || 1;
+    picked.set(it.bvid+'#'+part, {bvid:it.bvid, part, title:it.title, author:it.author});
+    render(); syncDl();
+  }
+}
+
+// 卡片右下角「⬇」：不勾选，直接下一首（合集默认第 1P）
+// ---------------------------------------------------------------- 试听
+// 点卡片上的 ▶ 直接听 B 站音轨，不用先下载。
+// 音频经 /api/stream 由服务端转发（带 Referer，且透传 Range 好让进度条能拖）。
+const PV = { bvid: null, sec: 0 };
+
+// 播放 / 暂停图标（来自 duomeitikongjianMultimediaControls13/14.svg，fill 改成 currentColor 好跟随主题色）
+const ICON = {
+  play: '<svg viewBox="0 0 1024 1024" class="icplay" aria-hidden="true"><path fill="currentColor" d="M785.9 443.3C758.3 421.9 385.2 108 352.6 84.2c-23.9-17.4-119.8-51.4-157.1 46.1-6.9 18.1-4.8 355.6-4.8 355.6s-1.8 392.3 2.3 406.3c27.3 93.8 132.8 69.7 160.8 48.6C376.2 924 747.7 611.7 786 582.5c69.8-63 57-97-0.1-139.2z"/></svg>',
+  pause: '<svg viewBox="0 0 1024 1024" aria-hidden="true"><path fill="currentColor" d="M280.5 64c-77.1 0-139.6 62.5-139.6 139.5v616.9c0 77.1 62.5 139.6 139.6 139.6s139.6-62.4 139.6-139.6V203.5c0-77-62.5-139.5-139.6-139.5z m463 0c-77.1 0-139.6 62.5-139.6 139.5v616.9c0 77.1 62.5 139.6 139.6 139.6s139.6-62.4 139.6-139.6V203.5c0-77-62.5-139.5-139.6-139.5z"/></svg>'
+};
+
+function pvBtns(){ return [...document.querySelectorAll('.card .pv')]; }
+function pvMark(){
+  pvBtns().forEach(b => {
+    const card = b.closest('.card');
+    const on = card && card.dataset.bvid === PV.bvid && !$('#paudio').paused;
+    b.innerHTML = on ? ICON.pause : ICON.play;
+    b.classList.toggle('on', !!(card && card.dataset.bvid === PV.bvid));
+  });
+}
+
+function fmtSec(n){
+  if(!isFinite(n) || n < 0) n = 0;
+  const m = Math.floor(n/60), sec = Math.floor(n%60);
+  return m + ':' + String(sec).padStart(2,'0');
+}
+
+async function togglePreview(it){
+  const audio = $('#paudio');
+
+  // 同一首：切播放/暂停
+  if(PV.bvid === it.bvid){
+    if(audio.paused) audio.play().catch(e => toast('播放失败：'+esc(e.message)));
+    else audio.pause();
+    return;
+  }
+
+  const btn = document.querySelector(`.card[data-bvid="${it.bvid}"] .pv`);
+  if(btn){ btn.innerHTML = '<i class="pvload"></i>'; }
+  toast(`取音轨中：${esc(it.title)}`);
+  try{
+    const r = await fetch(`/api/preview?bvid=${encodeURIComponent(it.bvid)}&part=${it.part || 1}`)
+      .then(x => x.json());
+    if(r.error){ toast('试听失败：' + esc(r.error)); pvMark(); return; }
+    PV.bvid = it.bvid;
+    PV.sec = r.duration || 0;
+    $('#pTitle').textContent = r.title;
+    $('#pMeta').textContent = `${r.author} · ${r.quality} · ${fmtSec(r.duration)}`;
+    $('#pTime').textContent = '0:00';
+    $('#pFill').style.width = '0%';
+    $('#player').classList.remove('hide');
+    audio.src = r.src;
+    await audio.play();
+    toast(`正在试听：${esc(r.title)}`);
+  }catch(e){
+    toast('试听失败：' + esc(e.message || '网络错误'));
+  }finally{
+    pvMark();
+  }
+}
+
+function initPlayer(){
+  const audio = $('#paudio');
+  const tgl = $('#pToggle');
+
+  tgl.onclick = () => {
+    if(!audio.src) return;
+    if(audio.paused) audio.play().catch(e => toast('播放失败：'+esc(e.message)));
+    else audio.pause();
+  };
+  $('#pClose').onclick = () => {
+    audio.pause(); audio.removeAttribute('src'); audio.load();
+    PV.bvid = null;
+    $('#player').classList.add('hide');
+    pvMark();
+  };
+
+  tgl.innerHTML = ICON.play;
+  audio.onplay = () => { tgl.innerHTML = ICON.pause; tgl.classList.add('playing'); pvMark(); };
+  audio.onpause = () => { tgl.innerHTML = ICON.play; tgl.classList.remove('playing'); pvMark(); };
+  audio.onended = () => { tgl.innerHTML = ICON.play; tgl.classList.remove('playing'); pvMark(); };
+  audio.onerror = () => { if(audio.src) toast('音轨加载失败，可能链接已过期，再点一次 ▶'); };
+  audio.ontimeupdate = () => {
+    const d = audio.duration;
+    if(isFinite(d) && d > 0){
+      $('#pFill').style.width = (audio.currentTime / d * 100).toFixed(2) + '%';
+      $('#pTime').textContent = fmtSec(audio.currentTime) + ' / ' + fmtSec(d);
+    }
+  };
+
+  // 点进度条跳转
+  $('#pBar').onclick = ev => {
+    const d = audio.duration;
+    if(!isFinite(d) || d <= 0) return;
+    const r = ev.currentTarget.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * d;
+  };
+}
+
+async function quickPick(it){
+  let data = pagesCache.get(it.bvid);
+  if(!data){
+    try{
+      data = await fetch('/api/pages?bvid='+it.bvid).then(r=>r.json());
+      if(data.error) return toast('取信息失败：'+esc(data.error));
+      pagesCache.set(it.bvid, data);
+    }catch(e){ return toast('网络错误'); }
+  }
+  const part = (data.pages && data.pages[0] && data.pages[0].page) || 1;
+  const items = [{bvid:it.bvid, part, title:it.title, author:it.author}];
+  toast(`正在下载：${esc(it.title)}${data.pages && data.pages.length>1 ? ' （第 1P，共 '+data.pages.length+'P）' : ''}`);
+  await fetch('/api/download',{
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({items, format: $('#fmt').value})
+  });
+  TASK_N = Math.max(TASK_N, 1);
+  syncDl(); poll();
+}
+
+// ---------------------------------------------------------------- 分 P 弹层
+function openPicker(it, data){
+  mState = {it, data, sel: new Set()};
+  $('#mTitle').innerHTML = `选择分 P · ${data.pages.length} 个<small>${esc(data.title)}</small>`;
+  drawPicker();
+  $('#mHint').textContent = '点条目勾选，可多选';
+  $('#mask').classList.add('on');
+}
+
+function drawPicker(){
+  const {data, sel} = mState;
+  $('#mList').innerHTML = data.pages.map(p => `
+    <div class="pit ${sel.has(p.page)?'on':''}" data-p="${p.page}">
+      <div class="bx">${sel.has(p.page)?'✓':''}</div>
+      <div class="n">P${p.page}</div>
+      <div class="pt">${esc(p.part || '(无名)')}</div>
+      <div class="d">${p.duration||''}</div>
+    </div>`).join('');
+  $('#mList').querySelectorAll('.pit').forEach(el=>{
+    el.onclick = () => {
+      const p = Number(el.dataset.p);
+      if(sel.has(p)) sel.delete(p); else sel.add(p);
+      drawPicker();
+      $('#mHint').textContent = sel.size ? `已选 ${sel.size} 个` : '点条目勾选，可多选';
+    };
+  });
+}
+
+function closePicker(){ $('#mask').classList.remove('on'); mState = null; }
+
+$('#mAll').onclick = ()=>{ if(!mState) return; mState.data.pages.forEach(p=>mState.sel.add(p.page));
+  drawPicker(); $('#mHint').textContent = `已选 ${mState.sel.size} 个`; };
+$('#mNone').onclick = ()=>{ if(!mState) return; mState.sel.clear(); drawPicker();
+  $('#mHint').textContent = '点条目勾选，可多选'; };
+$('#mCancel').onclick = closePicker;
+$('#mOk').onclick = ()=>{
+  if(!mState) return;
+  const {it, data, sel} = mState;
+  if(!sel.size){ closePicker(); return; }
+  data.pages.filter(p=>sel.has(p.page)).forEach(p=>{
+    picked.set(it.bvid+'#'+p.page, {
+      bvid: it.bvid, part: p.page,
+      title: data.pages.length>1 ? `${it.title} - P${p.page} ${p.part||''}`.trim() : it.title,
+      author: it.author,
+    });
+  });
+  closePicker(); render(); syncDl();
+};
+$('#mask').onclick = e => { if(e.target === $('#mask')) closePicker(); };
+document.addEventListener('keydown', e=>{
+  if(e.key === 'Escape' && $('#mask').classList.contains('on')) closePicker();
+});
+
+// ---------------------------------------------------------------- 下载
+let TASK_N = 0;          // 最近一次轮询到的任务总数
+let TASK_TXT = '';       // 任务计数文案
+
+// 底栏常驻：不管有没有勾选、有没有任务，都一直显示
+function syncDl(){
+  const n = picked.size;
+  const wrap = $('#tasksWrap');
+  wrap.style.display = '';        // 显隐交给 .dock.fold 控制
+
+  const title = $('#barTitle');
+  title.textContent = n > 0 ? `已选 ${n} 首` : '下载队列';
+  title.classList.toggle('picking', n > 0);
+
+  $('#btnDl').disabled = n === 0;
+  $('#btnDl').textContent = n > 0 ? `开始下载 (${n})` : '下载所选 (0)';
+  $('#btnUnsel').style.display = n > 0 ? '' : 'none';
+
+  // 队列区永远展开，空的时候给一句提示
+  $('#tasksBody').classList.remove('hide');
+  $('#btnClear').style.display = TASK_N > 0 ? '' : 'none';
+  $('#taskCount').classList.toggle('hide', TASK_N === 0);
+  $('#taskCount').textContent = TASK_TXT;
+
+  // 收起后右下角小胶囊显示"进行中/总数"
+  const mini = $('#dockMini');
+  if(mini){
+    const running = Number((TASK_TXT.match(/^(\d+)/) || [0, 0])[1]) || 0;
+    mini.classList.toggle('hide', TASK_N === 0 && n === 0);
+  syncDockSpace();
+    $('#miniN').textContent = running > 0 ? running : TASK_N;
+    mini.title = TASK_N ? `下载队列（${TASK_N} 条）` : '下载队列';
+  }
+}
+
+// ---------------------------------------------------------------- 面板收起 / 展开
+const FOLD_KEY = 'bmusic.dock.fold';
+
+// 底部悬浮面板会盖住内容尾部，把 body 的下留白同步成它的高度
+function syncDockSpace(){
+  const d = $('#dock');
+  if(!d) return;
+  const h = Math.round(d.getBoundingClientRect().height) || 0;
+  document.documentElement.style.setProperty('--dockspace', (h + 22) + 'px');
+}
+
+function setFold(v){
+  $('#dock').classList.toggle('fold', v);
+  try{ localStorage.setItem(FOLD_KEY, v ? '1' : '0'); }catch(e){}
+  poll();
+  syncDockSpace();
+}
+
+window.addEventListener('resize', () => syncDockSpace());
+
+async function startDownload(){
+  const items = [...picked.values()];
+  if(!items.length) return;
+  $('#btnDl').disabled = true;
+  await fetch('/api/download',{
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({
+      items, format: $('#fmt').value,
+      artist: $('#artistInput').value.trim(),
+      tag_mode: $('#tagMode').value,
+      save_cover: $('#saveCover').checked,
+      auto_guess: $('#autoGuess').checked,
+    })
+  });
+  picked.clear();
+  document.querySelectorAll('.card.sel').forEach(e=>e.classList.remove('sel'));
+  TASK_N = Math.max(TASK_N, items.length);     // 乐观更新，底栏不会闪没
+  render(); syncDl(); poll();
+}
+
+// ---------------------------------------------------------------- 任务轮询
+const fmtSize = n => { n = Number(n)||0;
+  return n > 1048576 ? (n/1048576).toFixed(1)+' MB'
+       : n > 1024 ? (n/1024).toFixed(0)+' KB' : n+' B'; };
+
+async function poll(){
+  let r;
+  try{ r = await fetch('/api/tasks').then(x=>x.json()); }catch(e){ return; }
+  const items = r.items || [];
+  $('#outdir').textContent = r.out_dir || '';
+  TASK_N = items.length;
+  const active = items.filter(t=>t.stage!=='done' && t.stage!=='error').length;
+  TASK_TXT = items.length ? `${active} 进行中 / ${items.length} 条` : '';
+  syncDl();
+
+  // 正在改某一条时先不重建列表，免得输入框被打断（进度这几百毫秒不刷没关系）
+  if(!editingId){
+    $('#tasksBody').innerHTML = items.length ? items.map(t=>{
+      const pct = t.stage==='done'?100:(t.percent||0);
+      const skipped = t.stage==='done' && /已在库里|同视频/.test(t.note||'');
+      const cls = t.stage==='done' ? (skipped?'done skip':'done')
+                : (t.stage==='error'?'error':'');
+      let label = t.stage==='done'
+                  ? (skipped ? '已存在 · ' + fmtSize(t.size) : fmtSize(t.size))
+                : t.stage==='error' ? '失败'
+                : t.stage==='download' ? (t.percent||0).toFixed(0)+'%'
+                : t.status;
+      const q = t.quality ? ` <span style="color:var(--dim)">${t.quality}</span>` : '';
+      return `<div class="task ${cls}" data-id="${t.id}">
+        <div class="name" title="${esc(t.title)}">${esc(t.title)}${q}${t.stage==='error'?` <span style="color:var(--err)">${esc(t.error)}</span>`:''}</div>
+        <div class="bar"><i style="width:${pct}%"></i></div>
+        <div class="st">${label}</div>
+        <div class="acts">${t.stage==='done'?`<button class="x" title="直接改歌手 / 歌名 / 专辑 / 封面" onclick="editTask('${t.id}')">✏️</button>
+          <button class="x" title="复制这个文件的完整路径" onclick="copyPath('${t.id}')">📋</button>`:''}</div>
+      </div>`;
+    }).join('') : `<div class="emptyq">队列是空的 —— 搜歌或粘贴链接下几首，这里会列出进度和成品</div>`;
+  }
+
+  if(active > 0 && !polling){ polling = setInterval(poll, 900); }
+  else if(active === 0 && polling){ clearInterval(polling); polling = null; }
+}
+
+// 复制文件完整路径到剪贴板（http 页面不是安全上下文，navigator.clipboard 不可用时要回退）
+async function copyText(txt){
+  try{
+    if(navigator.clipboard && window.isSecureContext){
+      await navigator.clipboard.writeText(txt);
+      return true;
+    }
+  }catch(e){ /* 落到下面的回退 */ }
+  try{
+    const ta = document.createElement('textarea');
+    ta.value = txt;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  }catch(e){ return false; }
+}
+
+async function copyPath(id){
+  const items = (await fetch('/api/tasks').then(r=>r.json())).items || [];
+  const t = items.find(x=>x.id === id);
+  if(!t){ return toast('任务不见了'); }
+  const full = t.host_path || t.path || '';
+  if(!full){ return toast('这个任务还没有落盘路径'); }
+
+  const ok = await copyText(full);
+  if(ok){
+    toast('已复制路径：' + esc(full));
+    return;
+  }
+  // 复制被拦（非安全上下文 / 没拿到手势）：把路径摊成一个已选中的输入框
+  fallbackCopyBox(full);
+}
+
+// 兜底：路径放进输入框并全选，用户按 ⌘C/Ctrl+C 就走
+function fallbackCopyBox(txt){
+  document.querySelectorAll('.copybox').forEach(e=>e.remove());
+  const box = document.createElement('div');
+  box.className = 'copybox';
+  box.innerHTML = `<span>按 <b>⌘C</b> / <b>Ctrl+C</b> 复制</span>
+    <input readonly value="${escAttr(txt)}">
+    <button>关闭</button>`;
+  document.body.appendChild(box);
+  const inp = box.querySelector('input');
+  inp.focus(); inp.select();
+  box.querySelector('button').onclick = () => box.remove();
+  toast('路径已选中，按 ⌘C / Ctrl+C 复制');
+}
+
+// 兼容老按钮
+async function reveal(id){ return copyPath(id); }
+
+// ---------------------------------------------------------------- 绑定
+$('#btnSearch').onclick = doSearch;
+$('#q').addEventListener('keydown', e=>{ if(e.key==='Enter') doSearch(); });
+
+// 粘贴即下载：Ctrl+V 一条链接直接触发
+$('#q').addEventListener('paste', e=>{
+  const txt = ((e.clipboardData || window.clipboardData).getData('text') || '').trim();
+  if(!txt || !LOOKS_LIKE_LINK(txt)) return;      // 普通文字照常粘贴进输入框
+  e.preventDefault();
+  $('#q').value = txt;
+  quickDownload(txt);
+});
+
+// 粘贴按钮（浏览器不给读剪贴板时提示手动粘贴）
+$('#btnPaste').onclick = async ()=>{
+  try{
+    const txt = (await navigator.clipboard.readText() || '').trim();
+    if(!txt){ toast('剪贴板是空的'); return; }
+    $('#q').value = txt;
+    if(LOOKS_LIKE_LINK(txt)) quickDownload(txt);
+    else toast('剪贴板里没有 B 站链接，已填入搜索框');
+  }catch(err){
+    $('#q').focus();
+    toast('浏览器拒绝了剪贴板读取，请在输入框里 Ctrl+V 粘贴');
+  }
+};
+$('#btnDl').onclick = startDownload;
+
+$('#barFold').onclick = () => setFold(true);
+$('#dockMini').onclick = () => setFold(false);
+// 记住上次是收起还是展开
+try{ if(localStorage.getItem(FOLD_KEY) === '1') $('#dock').classList.add('fold'); }catch(e){}
+// ---------------------------------------------------------------- 改标签
+let editId = null;
+
+// ---------------------------------------------------------------- 行内直接改
+let editingId = null;
+let draft = {artist:'', title:'', album:'', cover:'', cands:[]};
+
+function escAttr(v){ return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;'); }
+
+async function editTask(id){
+  const items = (await fetch('/api/tasks').then(r=>r.json())).items || [];
+  const t = items.find(x=>x.id === id);
+  if(!t){ return toast('任务不见了'); }
+
+  // 点同一个就收起
+  if(editingId === id){ return closeEdit(); }
+
+  editingId = id;
+  draft = {artist: t.artist || t.author || '', title: t.title || '',
+           album: t.album || '', cover: '', cands: []};
+  renderInlineEdit();
+}
+
+// 把编辑区插到对应任务行下面
+function renderInlineEdit(){
+  document.querySelectorAll('.task-edit').forEach(e=>e.remove());
+  const row = document.querySelector(`.task[data-id="${editingId}"]`);
+  if(!row){ editingId = null; return; }
+
+  const box = document.createElement('div');
+  box.className = 'task-edit';
+  box.innerHTML = `
+    <div class="te-row">
+      <input id="ieArtist" placeholder="歌手" value="${escAttr(draft.artist)}">
+      <input id="ieTitle" placeholder="歌名" value="${escAttr(draft.title)}">
+      <input id="ieAlbum" placeholder="专辑（可空）" value="${escAttr(draft.album)}">
+    </div>
+    <div class="te-row">
+      <input id="ieCover" placeholder="封面图片地址（留空=保留原封面）" value="${escAttr(draft.cover)}">
+    </div>
+    <div class="te-cands" id="ieCands"></div>
+    <div class="te-foot">
+      <button id="ieGuess">🔍 联网识别</button>
+      <span class="te-hint" id="ieHint"></span>
+      <span style="flex:1"></span>
+      <button id="ieCancel">取消</button>
+      <button class="primary" id="ieSave">保存</button>
+    </div>`;
+  row.after(box);
+
+  // 输入即存草稿，重渲染也不会丢
+  box.querySelector('#ieArtist').oninput = e => draft.artist = e.target.value;
+  box.querySelector('#ieTitle').oninput  = e => draft.title  = e.target.value;
+  box.querySelector('#ieAlbum').oninput  = e => draft.album  = e.target.value;
+  box.querySelector('#ieCover').oninput  = e => draft.cover  = e.target.value;
+
+  box.querySelector('#ieCancel').onclick = closeEdit;
+  box.querySelector('#ieSave').onclick = saveInlineEdit;
+  box.querySelector('#ieGuess').onclick = guessInline;
+  box.querySelector('#ieTitle').focus();
+
+  paintInlineCands();
+}
+
+function paintInlineCands(){
+  const wrap = document.querySelector('#ieCands');
+  if(!wrap) return;
+  if(!draft.cands.length){ wrap.innerHTML = ''; return; }
+  wrap.innerHTML = draft.cands.slice(0, 8).map((c, i) => `
+    <div class="cand2" onclick="pickInline(${i})">
+      ${c.cover ? `<img src="${imgUrl(c.cover)}" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">` : '<img>'}
+      <div class="c2m">
+        <b>${esc(c.title)}${c.same_as_album ? '<i class="sametag">专辑同名曲</i>' : ''}</b>
+        <span>${esc(c.artist || '未知')}${c.album ? ' · 《' + esc(c.album) + '》' : ''}${c.duration ? ' · ' + fmtDur(c.duration) : ''}</span>
+      </div>
+      <i class="c2s">${c.source}</i>
+    </div>`).join('');
+}
+
+function pickInline(i){
+  const c = draft.cands[i];
+  if(!c) return;
+  draft.title  = c.title || '';
+  draft.artist = c.artist || '';
+  draft.album  = c.album || '';
+  draft.cover  = c.cover || '';
+  document.querySelector('#ieTitle').value  = draft.title;
+  document.querySelector('#ieArtist').value = draft.artist;
+  document.querySelector('#ieAlbum').value  = draft.album;
+  document.querySelector('#ieCover').value  = draft.cover;
+  const hint = document.querySelector('#ieHint');
+  if(hint) hint.textContent = `已套用：${c.artist || '?'} - ${c.title}${c.duration ? ' · ' + fmtDur(c.duration) : ''}`;
+}
+
+async function guessInline(){
+  if(!editingId) return;
+  const btn = document.querySelector('#ieGuess');
+  if(!btn) return;
+  btn.disabled = true; btn.textContent = '🔍 查询中…';
+  const r = await fetch('/api/lookup?' + new URLSearchParams({id: editingId}))
+    .then(x=>x.json()).catch(()=>null);
+  btn.disabled = false; btn.textContent = '🔍 联网识别';
+  if(!r || r.error || !(r.items || []).length){
+    toast('没查到，手填也行');
+    return;
+  }
+  draft.cands = r.items;
+  paintInlineCands();
+  pickInline(0);
+  toast(`查到 ${r.items.length} 个候选，点一条就套用`);
+}
+
+async function saveInlineEdit(){
+  if(!editingId) return;
+  const body = {id: editingId, artist: draft.artist.trim(), title: draft.title.trim(),
+                album: draft.album.trim(), cover_url: draft.cover.trim()};
+  if(!body.artist || !body.title) return toast('歌手和歌名不能空');
+  const btn = document.querySelector('#ieSave');
+  if(btn){ btn.disabled = true; btn.textContent = '保存中…'; }
+  const r = await fetch('/api/retag', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)
+  }).then(x=>x.json()).catch(e=>({error:String(e)}));
+  if(btn){ btn.disabled = false; btn.textContent = '保存'; }
+  if(r.ok){
+    toast('已改名：' + r.task.file_name);
+    closeEdit();
+    poll();
+  }else{
+    toast('失败：' + (r.error || '未知错误'));
+  }
+}
+
+function closeEdit(){
+  editingId = null;
+  document.querySelectorAll('.task-edit').forEach(e=>e.remove());
+  poll();
+}
+
+function fmtDur(sec){
+  const m = Math.floor(sec/60), s = Math.round(sec%60);
+  return m + ':' + String(s).padStart(2,'0');
+}
+
+// 批量：把所有已完成任务按联网查到的真实信息改名
+$('#btnAuto').onclick = async ()=>{
+  const done = [...document.querySelectorAll('.task.done')];
+  if(!done.length) return toast('还没有下好的歌');
+  const btn = $('#btnAuto');
+  btn.disabled = true; btn.textContent = '🔍 识别中…';
+  const r = await fetch('/api/autorename', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({apply:true, scan:true})
+  }).then(x=>x.json()).catch(e=>({error:String(e)}));
+  btn.disabled = false; btn.textContent = '🔍 全部识别';
+  if(!r || r.error){ return toast('失败：' + ((r&&r.error)||'未知')); }
+  const ok = (r.items||[]).filter(x=>x.ok).length;
+  const bad = (r.items||[]).filter(x=>!x.ok);
+  toast(`已重命名 ${ok} 首` + (bad.length ? `，${bad.length} 首没匹配上（${bad[0].error||''}）` : ''));
+  poll();
+};
+
+$('#btnUnsel').onclick = ()=>{
+  picked.clear();
+  document.querySelectorAll('.card.sel').forEach(e=>e.classList.remove('sel'));
+  render(); syncDl();
+};
+$('#btnOpenDir').onclick = ()=>fetch('/api/open-dir',{method:'POST'});
+$('#btnClear').onclick = async ()=>{ await fetch('/api/clear',{method:'POST'}); poll(); };
+
+function paintLogin(c){
+  const b = $('#btnLogin');
+  if(c.logged_in){
+    b.textContent = '🔓 ' + (c.uname || '已登录') + (c.vip ? ' · 大会员' : '');
+    b.className = 'on';
+    b.title = '已登录，可下载登录/大会员内容。点击可退出或换号';
+  }else{
+    b.textContent = '🔑 未登录';
+    b.className = 'off';
+    b.title = '填入浏览器里的 SESSDATA，可解锁会员画质音质、避开风控';
+  }
+}
+
+$('#btnLogin').onclick = async ()=>{
+  const cur = $('#btnLogin').textContent;
+  const logged = $('#btnLogin').classList.contains('on');
+  const tip = logged
+    ? '已登录。\n\n粘贴新的 SESSDATA 可换号；留空直接确定 = 退出登录。'
+    : '粘贴浏览器里的 SESSDATA\n（B站 F12 → Application → Cookies → .bilibili.com → SESSDATA）';
+  const v = prompt(tip, '');
+  if(v === null) return;
+  const r = await fetch('/api/login', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({sessdata: v.trim()})
+  }).then(x=>x.json()).catch(()=>({ok:false,error:'网络错误'}));
+  if(r.ok){ paintLogin(r); toast(r.uname ? ('已登录：' + r.uname + (r.vip ? ' · 大会员' : '')) : '已退出登录'); }
+  else{ alert('登录失败：' + (r.error || '未知错误')); }
+};
+
+fetch('/api/config').then(r=>r.json()).then(c=>{
+  $('#outdir').textContent = c.out_dir;
+  paintLogin(c);
+  const n = c.naming || {};
+  if(n.tag_mode) $('#tagMode').value = n.tag_mode;
+  if(typeof n.save_cover === 'boolean') $('#saveCover').checked = n.save_cover;
+  $('#autoGuess').checked = n.auto_guess !== false;
+});
+initPlayer();
+poll();
+setInterval(()=>{ if(polling===null) poll(); }, 4000);
+</script>
+</body>
+</html>

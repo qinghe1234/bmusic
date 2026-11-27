@@ -1,0 +1,31 @@
+# bmusic · B 站音乐搜索与下载
+#   一键起：  docker compose up -d --build
+#   看地址：  docker compose port bmusic 8770
+#   停服务：  docker compose down
+#
+# 第一次运行会现场构建镜像（约 1~2 分钟），因为原镜像只适用于构建它的机器架构。
+services:
+  bmusic:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: bmusic:1.0.1
+    # 默认容器名 bmusic；同一台机器要跑多份实例时在 .env 里改 CONTAINER_NAME
+    container_name: ${CONTAINER_NAME:-bmusic}
+    ports:
+      # 左边是宿主机端口，改 .env 里的 BMUSIC_PORT 即可
+      - "${BMUSIC_PORT:-8770}:8770"
+    volumes:
+      # 下好的歌落这里，按歌手分子目录
+      - "${MUSIC_DIR:-./music}:/music"
+      # 登录态(SESSDATA)和命名设置，删容器不丢
+      - "${DATA_DIR:-./data}:/data"
+    environment:
+      BMUSIC_WORKERS: "${BMUSIC_WORKERS:-3}"
+      # 留空就在网页上点「未登录」按钮填 SESSDATA；填了则以这里为准
+      BILI_SESSDATA: "${BILI_SESSDATA:-}"
+      # 容器里的 /music 对应宿主机上的哪个路径（网页上「复制路径」给的是宿主路径）
+      BMUSIC_HOST_PATH: "${BMUSIC_HOST_PATH:-}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    restart: unless-stopped
+    stop_grace_period: 20s

@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""bmusic —— 把 B 站分享链接/关键词变成音乐文件。
+
+只依赖 Python 3 标准库。服务端可以是本机或局域网/远程部署的 bmusic 服务。
+
+用法：
+    bmusic status                          # 服务在不在、下到哪
+    bmusic search 晴天 周杰伦 -n 5          # 搜 B 站视频
+    bmusic get https://b23.tv/xxxxx        # 丢链接 → 下载 mp3（最常用）
+    bmusic get BV1BZbSzZEGT -f flac        # 转无损
+    bmusic get 晴天 周杰伦                  # 给关键词也认，取第一条
+    bmusic get <链接> -p 3                  # 合集只下第 3P
+    bmusic get <链接> -p all                # 合集下全部 P（不填 -p 时多 P 也默认全下）
+    bmusic get <链接> -p 1-10,15            # 合集按范围 / 多选下载
+    bmusic tasks                           # 看任务队列
+
+环境变量：
+    BMUSIC_URL        服务地址，默认自动探测
+    BMUSIC_HOST_PATH  宿主机音乐目录前缀，用来把容器内 /music/xxx 翻成宿主机路径
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CACHE = os.path.join(os.path.expanduser("~"), ".cache", "bmusic", "endpoint")
+CANDIDATES = ("http://127.0.0.1:8770",)
+TERMINAL = ("done", "error")
+
+
+# ---------- 服务发现 ----------
+
+def _alive(base, timeout=1.5):
+    try:
+        with urllib.request.urlopen(base.rstrip("/") + "/api/config", timeout=timeout) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def endpoint():
+    env = os.environ.get("BMUSIC_URL", "").strip()
+    if env:
+        return env.rstrip("/")
+    try:
+        with open(CACHE, encoding="utf-8") as f:
+            cached = f.read().strip()
+        if cached and _alive(cached, 1.0):
+            return cached
+    except Exception:
+        pass
+    for base in CANDIDATES:
+        if _alive(base):
+            try:
+                os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+                with open(CACHE, "w", encoding="utf-8") as f:
+                    f.write(base)
+            except Exception:
+                pass
+            return base
+    sys.exit(
+        "连不上 bmusic 服务。\n"
+        "  · 确认服务在跑：docker ps | grep bmusic\n"
+        "  · 或指定地址：export BMUSIC_URL=http://<主机>:8770\n"
+        "  · 试过的地址：" + "、".join(CANDIDATES)
+    )
+
+
+def api(path, params=None, body=None, timeout=60):
+    url = endpoint() + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    data = None
+    headers = {}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            payload = json.loads(e.read().decode("utf-8"))
+            sys.exit("服务返回错误：%s" % (payload.get("error") or payload))
+        except SystemExit:
+            raise
+        except Exception:
+            sys.exit("HTTP %s %s" % (e.code, e.reason))
+    except urllib.error.URLError as e:
+        sys.exit("连不上 %s：%s" % (endpoint(), e.reason))
+
+
+# ---------- 输出小工具 ----------
+
+def human(n):
+    try:
+        n = float(n)
+    except Exception:
+        return "-"
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return "%.1f%s" % (n, unit)
+        n /= 1024
+    return "%.1fTB" % n
+
+
+def host_path(p):
+    """把容器内 /music/xxx 翻成宿主机路径。"""
+    prefix = os.environ.get("BMUSIC_HOST_PATH", "").strip()
+    if prefix and p.startswith("/music"):
+        return prefix.rstrip("/") + p[len("/music"):]
+    return p
+
+
+def note(msg):
+    sys.stderr.write(msg + "\n")
+    sys.stderr.flush()
+
+
+# ---------- 子命令 ----------
+
+def cmd_status(args):
+    c = api("/api/config")
+    who = c.get("uname") or "未登录"
+    print("服务    %s  在线" % endpoint())
+    print("下载到  %s" % host_path(c.get("out_dir") or "?"))
+    print("账号    %s" % who)
+    naming = c.get("naming") or {}
+    if naming:
+        print("命名    %s" % naming.get("template", "?"))
+        print("音质标  %s" % naming.get("tag_mode", "?"))
+    print("并发    %s" % c.get("workers", "?"))
+    return 0
+
+
+def _print_item(i, it):
+    title = (it.get("title") or "").strip()
+    author = (it.get("author") or "").strip()
+    dur = it.get("duration") or ""
+    play = it.get("play") or 0
+    print("%2d. %s" % (i, title))
+    extra = " · ".join(x for x in (author, dur, ("%s播放" % play) if play else "") if x)
+    print("    %s" % extra)
+    print("    %s" % it.get("bvid", ""))
+
+
+def cmd_search(args):
+    d = api("/api/search", {"q": args.keyword, "page": 1})
+    items = d.get("items") or []
+    if not items:
+        print("没搜到，换个关键词试试")
+        return 1
+    note("共 %s 条结果，显示前 %d 条" % (d.get("total", "?"), min(args.n, len(items))))
+    for i, it in enumerate(items[: args.n], 1):
+        _print_item(i, it)
+    print()
+    print("下载哪首：bmusic get <BV号>")
+    return 0
+
+
+def _looks_like_link(text):
+    t = text.lower()
+    return ("bv" in t and len(text) >= 12) or t.startswith("http") or "b23.tv" in t or "bilibili.com" in t
+
+
+def parse_parts(spec, total=0):
+    """解析分 P 选择：all / 3 / 1-10 / 1,2,5-8。total>0 时校验范围。"""
+    spec = (spec or "").strip().lower()
+    if not spec:
+        return []
+    if spec in ("all", "*", "全部"):
+        if not total:
+            sys.exit("这不是多 P 合集，不能用 all")
+        return list(range(1, total + 1))
+    out = []
+    for chunk in spec.replace("，", ",").split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "-" in chunk:
+            a, b = chunk.split("-", 1)
+            try:
+                a, b = int(a), int(b)
+            except ValueError:
+                sys.exit("看不懂的分 P 范围：%s" % chunk)
+            if a > b:
+                a, b = b, a
+            out.extend(range(a, b + 1))
+        else:
+            try:
+                out.append(int(chunk))
+            except ValueError:
+                sys.exit("看不懂的分 P 范围：%s" % chunk)
+    seen = set()
+    res = []
+    for p in out:
+        if p in seen:
+            continue
+        seen.add(p)
+        if total and not (1 <= p <= total):
+            sys.exit("分 P %d 超出范围（共 %d P）" % (p, total))
+        res.append(p)
+    return res
+
+
+def _fmt_parts(parts):
+    parts = sorted(parts)
+    segs = []
+    start = prev = parts[0]
+    for p in parts[1:]:
+        if p == prev + 1:
+            prev = p
+            continue
+        segs.append(str(start) if start == prev else "%d-%d" % (start, prev))
+        start = prev = p
+    segs.append(str(start) if start == prev else "%d-%d" % (start, prev))
+    return ",".join(segs)
+
+
+def cmd_get(args):
+    text = args.target.strip()
+    if not text:
+        sys.exit("给个 B 站链接、BV 号或关键词")
+
+    if _looks_like_link(text):
+        note("解析 %s" % text)
+        info = api("/api/resolve", {"url": text})
+        bvid = info.get("bvid")
+        link_page = info.get("page")
+    else:
+        note("搜索 %s" % text)
+        d = api("/api/search", {"q": text, "page": 1})
+        items = d.get("items") or []
+        if not items:
+            sys.exit("搜不到「%s」" % text)
+        top = items[0]
+        bvid = top.get("bvid")
+        link_page = None
+        info = {"title": top.get("title"), "author": top.get("author"), "pages": [{}]}
+        note("取第一条：%s" % (top.get("title") or ""))
+
+    if not bvid:
+        sys.exit("没从输入里找到 BV 号")
+
+    pages = info.get("pages") or []
+    total = len(pages) if len(pages) > 1 else 0
+    title = (info.get("title") or "").strip()
+    author = (info.get("author") or "").strip()
+
+    spec = (args.part or "").strip()
+    if spec:
+        parts = parse_parts(spec, total)
+        if not parts:
+            sys.exit("分 P 参数是空的")
+    elif link_page:
+        parts = [int(link_page)]
+    elif total:
+        parts = list(range(1, total + 1))
+    else:
+        parts = [1]
+
+    print("歌曲    %s" % title)
+    if author:
+        print("UP      %s" % author)
+    print("视频    %s" % bvid)
+    if total:
+        if len(parts) == total:
+            print("合集    %d P，下载全部 %d P" % (total, len(parts)))
+        elif len(parts) == 1:
+            print("合集    %d P，下载第 %d P" % (total, parts[0]))
+        else:
+            print("合集    %d P，下载 %d P：%s" % (total, len(parts), _fmt_parts(parts)))
+    print("格式    %s" % args.format)
+
+    d = api("/api/download", body={
+        "items": [{"bvid": bvid, "part": p} for p in parts],
+        "format": args.format,
+    }, timeout=180)
+    ids = d.get("ids") or []
+    if not ids:
+        sys.exit("提交下载失败：%s" % d)
+
+    if args.no_wait:
+        print()
+        if len(ids) == 1:
+            print("已提交，任务 id %s。用 bmusic tasks 查看进度。" % ids[0])
+        else:
+            print("已提交 %d 个任务。用 bmusic tasks 查看进度。" % len(ids))
+        return 0
+
+    if len(ids) == 1:
+        return _wait(ids[0], args.timeout)
+    return _wait_many(ids, args.timeout)
+
+
+def _find_task(tid):
+    d = api("/api/tasks")
+    for t in d.get("items") or []:
+        if t.get("id") == tid:
+            return t
+    return None
+
+
+def _wait(tid, timeout):
+    print()
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        t = _find_task(tid)
+        if not t:
+            time.sleep(0.6)
+            continue
+        stage = t.get("stage") or ""
+        pct = t.get("percent") or 0
+        if stage != last:
+            label = {
+                "queue": "排队", "info": "取信息", "download": "下载音轨",
+                "convert": "转码", "done": "完成", "error": "失败",
+            }.get(stage, stage)
+            note("  %s" % label)
+            last = stage
+        if stage == "download":
+            note("  %d%%  %s / %s" % (pct, human(t.get("got")), human(t.get("total"))))
+        if stage in TERMINAL:
+            break
+        time.sleep(0.8)
+
+    t = _find_task(tid) or {}
+    if t.get("stage") == "error":
+        print()
+        print("失败    %s" % (t.get("error") or "未知错误"))
+        return 1
+
+    p = t.get("path") or ""
+    print()
+    print("落盘    %s" % host_path(p))
+    print("大小    %s" % human(t.get("size")))
+    if t.get("quality"):
+        print("音质    %s" % t.get("quality"))
+    if t.get("status"):
+        print("状态    %s" % t.get("status"))
+    if t.get("note"):
+        print("说明    %s" % t.get("note"))
+    return 0
+
+
+def _wait_many(ids, timeout):
+    idset = set(ids)
+    deadline = time.time() + timeout
+    last_line = None
+    by_id = {}
+    while True:
+        d = api("/api/tasks")
+        by_id = {t.get("id"): t for t in (d.get("items") or []) if t.get("id") in idset}
+        done = sum(1 for t in by_id.values() if t.get("stage") == "done")
+        failed = sum(1 for t in by_id.values() if t.get("stage") == "error")
+        active = sum(1 for t in by_id.values() if t.get("stage") in ("download", "convert"))
+        queued = len(idset) - len(by_id) + sum(
+            1 for t in by_id.values() if t.get("stage") in ("queue", "info"))
+        line = "  进度 %d/%d 完成，%d 失败，%d 下载中，%d 排队" % (
+            done, len(ids), failed, active, queued)
+        if line != last_line:
+            note(line)
+            last_line = line
+        finished = sum(1 for i in idset if (by_id.get(i) or {}).get("stage") in TERMINAL)
+        if finished >= len(ids):
+            break
+        if time.time() >= deadline:
+            note("  等待超时，仍有 %d 个任务未完成，用 bmusic tasks 继续查看" % (len(ids) - finished))
+            break
+        time.sleep(1.0)
+
+    done_tasks = [by_id[i] for i in ids if (by_id.get(i) or {}).get("stage") == "done"]
+    failed_tasks = [by_id[i] for i in ids if (by_id.get(i) or {}).get("stage") == "error"]
+    pending = [i for i in ids if (by_id.get(i) or {}).get("stage") not in TERMINAL]
+    skipped = [t for t in done_tasks if t.get("status") == "已存在"]
+
+    print()
+    print("完成    %d / %d（其中已在库里 %d）" % (len(done_tasks), len(ids), len(skipped)))
+    if failed_tasks:
+        print("失败    %d" % len(failed_tasks))
+        for t in failed_tasks:
+            print("        %s  %s" % (t.get("title") or t.get("bvid"), t.get("error") or "未知错误"))
+    if pending:
+        print("进行中  %d，用 bmusic tasks 继续查看" % len(pending))
+    first_path = next((t.get("path") for t in done_tasks if t.get("path")), "")
+    if first_path:
+        print("落盘    %s" % host_path(os.path.dirname(first_path)))
+    return 0 if (not failed_tasks and not pending) else 1
+
+
+def cmd_tasks(args):
+    d = api("/api/tasks")
+    items = d.get("items") or []
+    if not items:
+        print("队列是空的")
+        return 0
+    print("下载到 %s" % host_path(d.get("out_dir") or "?"))
+    print()
+    for t in items:
+        stage = t.get("stage") or ""
+        label = {
+            "queue": "排队", "info": "取信息", "download": "下载",
+            "convert": "转码", "done": "完成", "error": "失败",
+        }.get(stage, stage)
+        name = t.get("file_name") or t.get("title") or t.get("bvid")
+        pct = t.get("percent")
+        tail = " %d%%" % pct if stage == "download" and pct is not None else ""
+        print("[%s] %s%s" % (label, name, tail))
+        if t.get("path") and stage == "done":
+            print("      %s  %s" % (host_path(t["path"]), human(t.get("size"))))
+        if t.get("error"):
+            print("      %s" % t["error"])
+    return 0
+
+
+# ---------- 入口 ----------
+
+def main():
+    ap = argparse.ArgumentParser(
+        prog="bmusic",
+        description="把 B 站分享链接变成音乐文件（搜索、解析、下载、转码、写标签、嵌封面）",
+    )
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("status", help="服务状态与下载目录")
+    p.set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("search", help="搜 B 站视频")
+    p.add_argument("keyword", help="歌名 / 歌手 / 任意关键词")
+    p.add_argument("-n", type=int, default=5, help="显示几条，默认 5")
+    p.set_defaults(fn=cmd_search)
+
+    p = sub.add_parser("get", help="下载（链接、BV 号、关键词都行）")
+    p.add_argument("target", help="B 站链接 / BV 号 / 搜索关键词")
+    p.add_argument("-f", "--format", default="mp3",
+                   choices=("mp3", "flac", "m4a", "wav", "aac", "opus"),
+                   help="输出格式，默认 mp3")
+    p.add_argument("-p", "--part", default="",
+                   help="合集分 P：all / 3 / 1-10 / 1,2,5-8；不填=多 P 合集自动下全部")
+    p.add_argument("--no-wait", action="store_true", help="只提交，不等下载完成")
+    p.add_argument("--timeout", type=int, default=900, help="等待上限秒数，默认 900")
+    p.set_defaults(fn=cmd_get)
+
+    p = sub.add_parser("tasks", help="看下载队列")
+    p.set_defaults(fn=cmd_tasks)
+
+    # 直接 bmusic <链接> 时按 get 处理，少打字
+    argv = sys.argv[1:]
+    if argv and not argv[0].startswith("-") and argv[0] not in ("status", "search", "get", "tasks"):
+        argv = ["get"] + argv
+
+    args = ap.parse_args(argv)
+    if not getattr(args, "fn", None):
+        ap.print_help()
+        return 0
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)

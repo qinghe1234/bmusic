@@ -36,6 +36,7 @@ bmusic/
 │   ├── cli.py         命令行入口
 │   ├── server.py      本地网页服务
 │   └── web/index.html 网页界面（单文件，无构建）
+├── skills/bmusic/     Agent Skill 客户端（HTTP 薄封装，支持多 P 批量下载）
 ├── Dockerfile  docker-compose.yml  .env.example
 ├── start.sh  stop.sh
 ├── DOCKER.md          Docker 部署手册（挂载 / 权限 / 反代 / 迁移）
@@ -186,6 +187,21 @@ python3 bmusic/cli.py dl BV1BZbSzZEGT -f flac
 ```bash
 python3 bmusic/cli.py search "周杰伦" --order click -n 20
 ```
+
+### 5. Agent Skill 客户端：多 P 批量下载
+
+`skills/bmusic/` 是一个通过 HTTP 调用 bmusic 服务的轻量客户端（只依赖 Python 标准库），可作为 DSH/Agent Skill 安装（把 `skills/bmusic/` 放进 `~/.dsh/skills/bmusic/`）。
+
+```bash
+export BMUSIC_URL=http://<主机>:8770
+skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p all       # 合集全部 P
+skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p 1-10      # 范围
+skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p 1,2,5-8   # 多选 / 多段
+skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -f flac      # 不填 -p 时多 P 合集默认全下
+skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p all --no-wait
+```
+
+批量下载会等到所有任务结束（或超时）并输出完成/失败汇总；`--no-wait` 只提交任务，之后用 `skills/bmusic/scripts/bmusic tasks` 查看队列。
 
 ---
 

@@ -1,0 +1,22 @@
+name: bmusic-rust
+services:
+  web:
+    image: ${BMUSIC_IMAGE:-bmusic-rust:local}
+    build: .
+    environment:
+      BMUSIC_DB: /data/tasks.sqlite3
+      BMUSIC_HOST_PATH: ${BMUSIC_HOST_PATH:-}
+      BMUSIC_WORKERS: ${BMUSIC_WORKERS:-3}
+      BMUSIC_CACHE_MAX: ${BMUSIC_CACHE_MAX:-8589934592}
+    volumes:
+      - "${BMUSIC_MUSIC_VOLUME:-music}:/music"
+      - cache:/cache
+      - settings:/data
+    ports:
+      - "${BMUSIC_BIND:-127.0.0.1}:${BMUSIC_PORT:-8771}:8771"
+    restart: unless-stopped
+    stop_grace_period: 30s
+volumes:
+  music:
+  cache:
+  settings:

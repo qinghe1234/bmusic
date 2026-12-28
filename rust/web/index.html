@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>
+    bmusic · Rust 测试
+  </title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #172b29;
+      background: #f6f8f7;
+      font:
+        15px/1.6 -apple-system,
+        BlinkMacSystemFont,
+        'PingFang SC',
+        sans-serif;
+    }
+    main,
+    header > div {
+      width: min(960px, 92%);
+      margin: auto;
+    }
+    header {
+      background: white;
+      border-bottom: 1px solid #e1e8e6;
+    }
+    header > div,
+    .row,
+    .inline,
+    nav,
+    form {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header > div {
+      height: 72px;
+    }
+    strong {
+      font-size: 24px;
+      letter-spacing: -1px;
+    }
+    small,
+    summary,
+    #status {
+      font-size: 13px;
+      color: #60746f;
+    }
+    .logo {
+      display: flex;
+      gap: 3px;
+      align-items: center;
+      justify-content: center;
+      background: #087469;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+    }
+    .logo i {
+      background: white;
+      width: 3px;
+      height: 12px;
+      border-radius: 5px;
+    }
+    .logo i:nth-child(2) {
+      height: 23px;
+    }
+    .logo i:nth-child(3) {
+      height: 17px;
+    }
+    nav {
+      gap: 22px;
+      overflow: auto;
+      margin: 26px 0;
+      border-bottom: 1px solid #dae3e0;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      border: 1px solid #d8e2df;
+      background: white;
+      color: inherit;
+      border-radius: 9px;
+      padding: 11px 14px;
+      min-width: 0;
+      outline-color: #07967f;
+    }
+    button {
+      cursor: pointer;
+      color: #08695c;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    nav button {
+      border-radius: 0;
+      background: transparent;
+      color: #657471;
+      border: none;
+      padding: 13px 4px;
+      border-bottom: 3px solid transparent;
+    }
+    nav button.on {
+      border-color: #087469;
+      color: #07695b;
+    }
+    button:hover {
+      color: #05483e;
+      background: #e9f5ef;
+    }
+    section,
+    article {
+      border-radius: 16px;
+      background: white;
+      border: 1px solid #dce6e1;
+      padding: 24px;
+    }
+    form {
+      flex-wrap: wrap;
+    }
+    .wide {
+      flex: 1 1 270px;
+    }
+    .num {
+      width: 136px;
+    }
+    .artist {
+      width: 140px;
+    }
+    form > button {
+      background: #087469;
+      color: white;
+      border-color: #087469;
+      min-width: 112px;
+    }
+    form > button:hover {
+      background: #075d55;
+      color: white;
+    }
+    label {
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    input[type='checkbox'] {
+      accent-color: #087469;
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 16px;
+    }
+    h2 {
+      font-size: 17px;
+      margin: 0 0 8px;
+    }
+    #status {
+      margin: 20px 3px 12px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .row {
+      border-top: 1px solid #edf1f0;
+      padding: 15px 0;
+      overflow-wrap: anywhere;
+    }
+    .row:first-child {
+      border: 0;
+      padding-top: 0;
+    }
+    .row:last-child {
+      padding-bottom: 0;
+    }
+    .row > div {
+      flex: 1;
+      min-width: 0;
+    }
+    .row b {
+      font-weight: 550;
+    }
+    .row button {
+      padding: 6px 12px;
+      font-size: 13px;
+    }
+    pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      font-size: 12px;
+    }
+    summary {
+      cursor: pointer;
+    }
+    details {
+      margin: 15px 0 40px;
+    }
+    select {
+      width: 100%;
+      margin: 12px 0;
+      overflow: hidden;
+    }
+    .eg {
+      padding: 0;
+      margin: 12px 0 0;
+      font-size: 13px;
+      border: 0;
+      background: none;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    #status.error {
+      color: #a43f30;
+    }
+    [hidden] {
+      display: none;
+    }
+    @media (max-width: 620px) {
+      nav {
+        gap: 14px;
+      }
+      section,
+      article {
+        padding: 16px;
+      }
+      header > div {
+        height: 60px;
+      }
+      nav button {
+        font-size: 14px;
+        padding: 10px 0;
+      }
+      form > button {
+        flex: auto;
+      }
+      .wide {
+        flex-basis: 100%;
+      }
+      .num,
+      .artist {
+        flex: 1 1 100px;
+      }
+      .row {
+        gap: 6px;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <span class="logo"><i></i><i></i><i></i><i></i></span><strong>bmusic</strong
+      ><small>Rust 测试版</small><small id="host" style="margin-left: auto"></small>
+    </div>
+  </header>
+  <main>
+    <nav>
+      <button>B 站搜索</button><button>音轨解析</button><button>歌曲匹配</button
+      ><button>音频标签</button>
+    </nav>
+    <section>
+      <h1></h1>
+      <form></form>
+      <div id="extra"></div>
+    </section>
+    <div id="status" role="status"></div>
+    <article hidden></article>
+    <details hidden>
+      <summary>查看原始 JSON</summary>
+      <pre></pre>
+    </details>
+  </main>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      form = $('form'),
+      out = $('article'),
+      statusLine = $('#status'),
+      raw = $('details')
+    $('#host').textContent = location.host
+    const tabs = [...document.querySelectorAll('nav button')],
+      endpoints = ['search', 'video', 'lookup', 'tags']
+    const fields = [
+      '<input name="term" class="wide" placeholder="输入歌名、歌手或视频关键词" required><button>搜索</button>',
+      '<input name="term" class="wide" placeholder="BV 号或 B 站完整视频链接" required><input class="num" name="part" type="number" min="1" placeholder="分 P 编号"><label><input type="checkbox" name="repeat"> 测试缓存</label><button>解析音轨</button>',
+      '<input name="term" class="wide" placeholder="歌名" required><input name="artist" class="artist" placeholder="歌手（可选）"><input name="seconds" class="num" type="number" min="0" placeholder="时长（秒）"><label><input type="checkbox" name="sdk"> SDK 对照</label><button>匹配</button>',
+      '<input type="file" name="audio" class="wide" accept=".mp3,.flac,.m4a,.wav,.opus,.ogg,.aac,.mp4" required><button>读取标签</button>',
+    ]
+    let mode = 0,
+      serial = 0
+    const examples = ['Rust 编程入门', 'BV1hp4y1k7SV', '晴天']
+    function show(i, term = '') {
+      mode = i
+      serial++
+      tabs.forEach((t, j) => t.classList.toggle('on', i === j))
+      $('h1').textContent = ['搜索 B 站视频', '查看分 P 和音轨', '匹配歌曲与专辑', '检查本地音频标签'][
+        i
+      ]
+      form.innerHTML = fields[i]
+      out.hidden = raw.hidden = true
+      raw.open = false
+      statusLine.textContent = ''
+      statusLine.className = ''
+      const more = $('#extra')
+      more.replaceChildren()
+      if (i === 3) {
+        more.innerHTML =
+          '<small>点击读取后，文件会上传到当前服务器。解析完成后自动删除临时副本。最大 256 MiB。</small>'
+        return
+      }
+      form.elements.term.value = term
+      let b = document.createElement('button')
+      b.className = 'eg'
+      b.textContent =
+        '试一试  ·  ' + [examples[0], 'Rust 教程 P2 · 重复查询', '晴天 · 周杰伦 · 269 秒'][i]
+      b.onclick = () => {
+        form.elements.term.value = examples[i]
+        if (i === 1) {
+          form.elements.part.value = '2'
+          form.elements.repeat.checked = true
+        }
+        if (i === 2) {
+          form.elements.artist.value = '周杰伦'
+          form.elements.seconds.value = '269'
+        }
+        form.requestSubmit()
+      }
+      more.append(b)
+    }
+    tabs.forEach((t, i) => (t.onclick = () => show(i)))
+    function row(title, info, value, action) {
+      const r = document.createElement('div')
+      r.className = 'row'
+      const d = document.createElement('div'),
+        b = document.createElement('b'),
+        s = document.createElement('small')
+      b.textContent = title
+      s.textContent = info
+      d.append(b, document.createElement('br'), s)
+      r.append(d)
+      if (value) {
+        const x = document.createElement(action ? 'button' : 'b')
+        x.textContent = value
+        if (action) x.onclick = action
+        r.append(x)
+      }
+      out.append(r)
+    }
+    const time = (s) => (s ? Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') : '时长未知')
+    function render(data) {
+      out.replaceChildren()
+      out.hidden = raw.hidden = false
+      $('pre').textContent = JSON.stringify(data, null, 2)
+      if (mode === 0) {
+        statusLine.textContent = '搜索结果  ·  ' + data.items.length + ' 条'
+        data.items.forEach((x) =>
+          row(x.title, [x.author, x.duration, x.bvid].join('  ·  '), '解析音轨', () => {
+            show(1, x.bvid)
+            form.requestSubmit()
+          }),
+        )
+      } else if (mode === 1) {
+        const x = data.items[0]
+        statusLine.textContent =
+          x.author +
+          '  ·  ' +
+          x.pages.length +
+          ' 个分 P  ·  ' +
+          x.tracks.length +
+          ' 条音轨  ·  ' +
+          data.items.map((t) => (t.tracks_cached ? '命中缓存' : '实时查询')).join(' → ')
+        const h = document.createElement('h2')
+        h.textContent = x.title
+        out.append(h)
+        const sel = document.createElement('select')
+        sel.setAttribute('aria-label', '切换分 P')
+        for (const p of x.pages)
+          sel.add(
+            new Option(
+              'P' + p.page + '  ' + p.part + '  ·  ' + time(p.duration),
+              p.page,
+              false,
+              p.page === x.part,
+            ),
+          )
+        sel.onchange = () => {
+          form.elements.part.value = sel.value
+          form.requestSubmit()
+        }
+        if (sel.length) out.append(sel)
+        x.tracks.forEach((t) =>
+          row(
+            t.codecs + '  ·  ' + t.mime,
+            '音轨 ' + t.id + '  ·  ' + t.backup_count + ' 个备用地址',
+            (t.bandwidth / 1000).toFixed(1) + ' kbps',
+          ),
+        )
+      } else if (mode === 2) {
+        const names = { netease: '网易云音乐', qq: 'QQ 音乐', itunes: 'iTunes' }
+        statusLine.textContent = data.sources
+          .map((s) => names[s.source] + ' ' + (s.error ? '查询失败' : s.count + ' 条'))
+          .join('  ·  ')
+        data.items.forEach((x) =>
+          row(
+            x.title + '  ·  ' + x.artist,
+            [x.album, time(x.duration), names[x.source]].filter(Boolean).join('  ·  '),
+            x.score + ' 分',
+          ),
+        )
+      } else {
+        statusLine.textContent = '本地标签'
+        row(
+          data.title || '未填写歌名',
+          [data.artist, data.album].filter(Boolean).join('  ·  '),
+          time(Math.round(data.duration_ms / 1000)),
+        )
+        row(
+          '音频信息',
+          '内嵌图片 ' + data.pictures + ' 张',
+          data.bitrate_kbps ? data.bitrate_kbps + ' kbps' : '码率未知',
+        )
+      }
+      if (!out.childElementCount) out.textContent = '没有匹配结果，换个关键词再试。'
+    }
+    form.onsubmit = async (e) => {
+      e.preventDefault()
+      const token = ++serial,
+        values = Object.fromEntries(new FormData(form)),
+        headers = { 'X-Bmusic': 'probe' }
+      let body
+      if (mode === 3) {
+        body = values.audio
+        const ext = body.name.split('.').pop().toLowerCase()
+        if (
+          !['mp3', 'flac', 'm4a', 'wav', 'opus', 'ogg', 'aac', 'mp4'].includes(ext) ||
+          !body.size ||
+          body.size > 256 * 1024 * 1024
+        ) {
+          statusLine.className = 'error'
+          statusLine.textContent = '请选择支持的音频文件，大小不能超过 256 MiB。'
+          out.hidden = raw.hidden = true
+          return
+        }
+        headers['X-Format'] = ext
+      } else {
+        headers['Content-Type'] = 'application/json'
+        body = JSON.stringify(values)
+      }
+      const submit = form.querySelector('button')
+      submit.disabled = true
+      statusLine.textContent = '正在查询…'
+      statusLine.className = ''
+      raw.hidden = out.hidden = true
+      try {
+        const response = await fetch('./' + endpoints[mode], { method: 'POST', headers, body })
+        const data = await response.json().catch(() => null)
+        if (token !== serial) return
+        if (!response.ok || !data)
+          throw Error(data?.error || '服务请求失败（HTTP ' + response.status + '）')
+        render(data)
+      } catch (e) {
+        if (token === serial) {
+          statusLine.className = 'error'
+          statusLine.textContent = e.message
+        }
+      } finally {
+        submit.disabled = false
+      }
+    }
+    show(0)
+  </script>
+</html>

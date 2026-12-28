@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101014">
+<title>bmusic · 发现音乐</title>
+<link rel="icon" href="/assets/mark.svg">
+<link rel="stylesheet" href="/assets/studio.css">
+<script defer src="/assets/studio.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <a class="brand" href="#home" aria-label="bmusic 首页"><img src="/assets/mark.svg" width="36" height="36" alt="">bmusic</a>
+  <nav aria-label="主导航">
+    <a href="#home" id="tab-home" class="active"><i data-icon="compass"></i>发现音乐</a>
+    <a href="#likes" id="tab-likes"><i data-icon="heart"></i>我的收藏</a>
+    <a href="#jobs" id="tab-jobs"><i data-icon="tray"></i>下载管理<b id="running" hidden></b></a>
+  </nav>
+  <div class="account">
+    <button id="btnOpenDir" class="ico" aria-label="打开下载目录" title="打开下载目录"><i data-icon="folder"></i></button>
+    <button class="ico" data-settings aria-label="下载设置" title="下载设置"><i data-icon="settings"></i></button>
+    <span class="divider"></span>
+    <button id="btnLogin" title="B 站账号"><span class="avatar"><i data-icon="user"></i></span><span id="uname">登录</span><i data-icon="down"></i></button>
+  </div>
+</div></header>
+<main class="wrap">
+  <div id="liveStatus" role="status" hidden></div>
+  <section id="hero" class="hero" aria-label="搜索音乐">
+    <div class="hero-inner">
+      <h1>今天想听什么<span>？</span></h1>
+      <form id="search" role="search">
+        <i data-icon="search"></i>
+        <input type="text" id="q" aria-label="搜索歌曲、歌手或粘贴链接" autocomplete="off" placeholder="搜索歌曲、歌手，或粘贴 B 站链接 / BV 号" enterkeyhint="search">
+        <button id="clearQuery" class="ico" title="清空" aria-label="清空搜索框" type="button" hidden><i data-icon="close"></i></button>
+        <button id="btnPaste" type="button" title="粘贴链接，单个视频将直接下载" aria-label="粘贴链接"><i data-icon="clipboard"></i><span>粘贴</span></button>
+        <button class="primary" id="btnSearch" type="submit">搜索</button>
+        <div id="history" hidden></div>
+      </form>
+      <div class="formatbar">
+        <span>下载格式</span>
+        <div data-formats role="group" aria-label="下载格式"></div>
+        <span class="divider"></span>
+        <button data-settings><i data-icon="sliders"></i>更多设置</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="explore">
+    <div class="section-title"><h2>探索风格</h2><button class="quiet" id="shuffle"><i data-icon="shuffle"></i>随机探索</button></div>
+    <div class="genres" id="genres"></div>
+    <div class="section-title"><h2>最近下载</h2><a href="#jobs" class="quiet">查看全部<i data-icon="right"></i></a></div>
+    <div id="recent"></div>
+  </section>
+
+  <section id="collection" hidden>
+    <div class="section-title collection-title">
+      <div class="title-line"><button class="ico" id="backSearch" title="返回首页" aria-label="返回首页"><i data-icon="back"></i></button><h2 id="resultTitle">搜索结果</h2><span id="resultCount"></span></div>
+      <div class="tools">
+        <select id="order" aria-label="搜索结果排序">
+          <option value="">综合排序</option><option value="click">按播放量</option><option value="pubdate">按最新</option><option value="stow">按收藏</option>
+        </select>
+        <div class="views" role="group" aria-label="显示方式"><button data-view="grid" title="网格视图" aria-label="网格视图"><i data-icon="grid"></i></button><button data-view="list" title="列表视图" aria-label="列表视图"><i data-icon="list"></i></button></div>
+      </div>
+    </div>
+    <div id="grid" class="grid"></div>
+    <button class="ghost" id="loadMore" hidden>加载更多<i data-icon="down"></i></button>
+  </section>
+
+  <section id="jobs" hidden>
+    <div class="section-title"><h2>下载管理</h2>
+      <div class="tools">
+        <button class="ghost" id="btnAuto"><i data-icon="scan"></i>批量识别</button>
+        <button class="ghost" id="btnClear" title="仅清空已完成、已取消和失败的记录"><i data-icon="trash"></i>清空记录</button>
+      </div>
+    </div>
+    <button class="path" id="folder"><i data-icon="folder"></i><span id="outdir"></span><i data-icon="arrow"></i></button>
+    <div class="filter" id="filters" role="group" aria-label="任务状态"></div>
+    <div id="tasksBody"></div>
+  </section>
+</main>
+<div id="dock">
+  <div id="selection" class="wrap" hidden>
+    <button id="countPicked" title="查看已选"><i data-icon="stack"></i><span id="selectionText"></span><i data-icon="up"></i></button>
+    <button id="btnUnsel" class="quiet">取消选择</button>
+    <button class="quiet" data-settings><span id="selectedFormat"></span><i data-icon="sliders"></i></button>
+    <button id="btnDl" class="primary"><i data-icon="download"></i>开始下载</button>
+  </div>
+  <section id="player" hidden aria-label="播放器">
+    <div class="wrap player-inner">
+      <div id="pArt"></div>
+      <div class="info"><strong id="pTitle"></strong><small id="pMeta"></small></div>
+      <button class="playback" aria-label="播放或暂停" id="pToggle"><i data-icon="play"></i></button>
+      <div class="timeline"><span id="pTime">0:00</span><input id="pBar" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度"><span id="pDuration">0:00</span></div>
+      <button class="ico" id="pMute" title="静音" aria-label="静音"><i data-icon="volume"></i></button>
+      <button class="ico" id="pClose" title="关闭播放器" aria-label="关闭播放器"><i data-icon="close"></i></button>
+    </div>
+    <audio id="paudio" preload="none"></audio>
+  </section>
+</div>
+<div id="meta" class="notice" role="status" hidden></div>
+
+<dialog id="settings">
+  <div class="dialog-head"><h2>下载设置</h2><button class="ico" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+  <form id="settingsForm">
+    <div class="formbody">
+      <div><span class="fieldname">音频格式</span><div data-formats role="group" aria-label="默认音频格式"></div></div>
+      <div class="duo">
+        <label>艺术家<input id="artistInput" placeholder="自动识别" maxlength="100"></label>
+        <label>音质标记<select id="tagMode"><option value="auto">自动 _SQ / _HQ</option><option value="sq">始终 _SQ</option><option value="hq">始终 _HQ</option><option value="off">不加标记</option></select></label>
+      </div>
+      <label class="switch">按艺术家创建子目录<input id="subdir" type="checkbox"></label>
+      <label class="switch">自动识别歌名和歌手<input id="autoGuess" type="checkbox"></label>
+      <label class="switch">额外保存封面 cover.jpg<input id="saveCover" type="checkbox"></label>
+      <div class="savepath"><span>保存目录</span><button type="button" id="settingsFolder" class="path"><i data-icon="folder"></i><span></span><i data-icon="arrow"></i></button></div>
+    </div>
+    <div class="foot"><button type="button" class="ghost" data-close>取消</button><button class="primary">保存设置</button></div>
+  </form>
+</dialog>
+
+<dialog id="login"><div class="dialog-head"><h2>B 站账号</h2><button class="ico" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+  <form id="loginForm">
+    <div class="formbody">
+      <p id="loginStatus"></p>
+      <label>SESSDATA<input required type="password" id="cookie" autocomplete="off" placeholder="粘贴 SESSDATA 值"></label>
+      <p>仅在可信的私人服务上使用。账号和登录状态将由这台服务器的所有访问者共享。</p>
+      <div id="loginError" class="error" role="alert"></div>
+    </div>
+    <div class="foot"><button id="logout" class="danger" type="button">退出登录</button><button type="button" data-close class="ghost">取消</button><button class="primary" id="loginSubmit">登录</button></div>
+  </form>
+</dialog>
+
+<dialog id="picker">
+  <div class="dialog-head"><h2 id="mTitle">选择分 P</h2><button class="ico" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+  <p id="mDesc" class="subtitle"></p>
+  <div class="list" id="mList"></div>
+  <div class="foot"><span id="mHint"></span><button id="mAll" class="quiet">全选</button><button id="mNone" class="quiet">清空</button><button class="primary" id="mOk">确认选择</button></div>
+</dialog>
+
+<dialog id="editor">
+  <div class="dialog-head"><h2>编辑歌曲信息</h2><button class="ico" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+  <form id="editForm">
+    <div class="formbody">
+      <label>歌名<input id="ieTitle" required maxlength="300"></label>
+      <div class="duo"><label>歌手<input id="ieArtist" required maxlength="160"></label><label>专辑<input id="ieAlbum" maxlength="300"></label></div>
+      <label>封面网址<input id="ieCover" placeholder="留空保留原封面"></label>
+      <div id="ieCands" class="list"></div><div class="error" id="editError" role="alert"></div>
+    </div>
+    <div class="foot"><button type="button" class="quiet" id="ieGuess"><i data-icon="scan"></i>联网识别</button><button type="button" class="ghost" data-close>取消</button><button class="primary" id="ieSave">保存并改名</button></div>
+  </form>
+</dialog>
+
+<dialog id="confirmBox">
+  <div class="dialog-head"><h2 id="confirmTitle"></h2><button class="ico" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+  <p id="confirmText"></p><input id="copyBox" readonly hidden aria-label="复制路径">
+  <div class="foot"><button class="ghost" data-close>取消</button><button class="primary" id="accept">确认</button></div>
+</dialog>
+</body>
+</html>

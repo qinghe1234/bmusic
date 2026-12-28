@@ -1,448 +1,207 @@
-# bmusic · B 站音乐搜索 & 下载
+# bmusic
 
-搜索 B 站视频 → 抽离音轨 → 转成 mp3 / flac / m4a / wav，自动写 ID3 标签 + 嵌入封面。
+bmusic 是一个 B 站音乐搜索与下载工具：按关键词或风格发现音乐、粘贴 BV 号 / 视频链接 / 分享短链，在线试听、批量下载为 FLAC / MP3 等音频，自动匹配歌曲信息、写入标签与封面，并按歌手归档。
 
-纯 Python 标准库实现，**零第三方依赖**，只需要系统里有 `ffmpeg`。
+当前 **`main` 分支是 Rust 实现**，自带独立网页，网页、样式、脚本与插画都内嵌在可执行文件里，运行时无需 Python。原 Python 版本完整保留在 [`python` 分支](https://github.com/qinghe1234/bmusic/tree/python)。
 
-<p align="center">
-  <img src="docs/screens/ui-1440.jpg" alt="bmusic 界面" width="880">
-</p>
+> 请只处理你有权使用或下载的音频内容。
 
-<p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/python-3.10%2B-blue.svg" alt="Python 3.10+">
-  <img src="https://img.shields.io/badge/%E4%BE%9D%E8%B5%96-0-brightgreen.svg" alt="零依赖">
-  <img src="https://img.shields.io/badge/docker-%E6%94%AF%E6%8C%81-2496ED.svg" alt="Docker">
-</p>
+## 主要功能
 
-### 能干什么
-
-- **搜歌** —— 输入歌名 / 关键词，直接出 B 站视频卡片，点一下就开始下
-- **粘链接** —— B 站视频链接、APP 分享文案、`BV` 号都能认，合集自动弹分 P 选择
-- **试听** —— 卡片左上角 ▶ 直接听，不用先下载（透传 Range，能拖进度条）
-- **自动核对信息** —— 从 QQ 音乐 / 网易云 / iTunes 反查真正的歌名、歌手、专辑、封面，按 UP 主 + 合集名 + 时长打分筛选
-- **转码 + 写标签** —— mp3 / flac / m4a / wav / aac / opus，ID3 标签齐全，封面嵌进文件
-- **按歌手归档** —— `歌手/歌手 - 歌名_HQ.mp3`，重名不覆盖，音质更好才替换
-- **纯标准库** —— 零第三方依赖，只要有 `ffmpeg`
-
-```
-bmusic/
-├── bmusic/
-│   ├── bili.py        B 站 API 客户端（WBI 签名、搜索、取音轨、流式下载）
-│   ├── convert.py     ffmpeg 封装（转码 / 写标签 / 嵌封面）
-│   ├── downloader.py  单曲下载编排（选清晰度 → 下载 → 转码 → 命名）
-│   ├── metadata.py    跨平台歌曲元信息核对（QQ 音乐 / 网易云 / iTunes）
-│   ├── naming.py      文件名与目录规则
-│   ├── cli.py         命令行入口
-│   ├── server.py      本地网页服务
-│   └── web/index.html 网页界面（单文件，无构建）
-├── skills/bmusic/     Agent Skill 客户端（HTTP 薄封装，支持多 P 批量下载）
-├── Dockerfile  docker-compose.yml  .env.example
-├── start.sh  stop.sh
-├── DOCKER.md          Docker 部署手册（挂载 / 权限 / 反代 / 迁移）
-├── docs/screens/      界面截图
-└── README.md  LICENSE
-```
-
----
-
-## 用 Docker 跑
-
-装好 Docker 之后两条命令：
-
-```bash
-docker compose up -d --build  # 构建 + 启动
-open http://127.0.0.1:8770/
-```
-
-**挂载目录、权限属主、端口、反向代理、升级迁移、常见报错**这些，单独写在
-**[DOCKER.md](DOCKER.md)** 里（只在仓库根目录，不进镜像）。最常用的两条：
-
-```bash
-MUSIC_DIR=/Volumes/12tb/music/无损    # 歌存哪
-BMUSIC_HOST_PATH=/Volumes/12tb/music/无损   # 「复制路径」给宿主机真实路径
-```
-
-不想用 compose 就手动来：
-
-```bash
-docker build -t bmusic:1.0.0 .
-docker run -d --name bmusic \
-  -p 8770:8770 \
-  -v "$PWD/music:/music" \
-  -v "$PWD/data:/data" \
-  bmusic:1.0.0
-```
-
-两个卷各管一摊：
-
-| 卷 | 作用 |
-|---|---|
-| `./music:/music` | 下好的歌落这儿，按歌手分子目录 |
-| `./data:/data` | 登录态（SESSDATA）和命名设置，删容器不丢 |
-
-登录两种方式，**二选一**：
-
-- 打开网页点右上角「未登录」按钮，粘贴 SESSDATA（会存进 `/data/config.json`，重启还有效）
-- 或者启动时给环境变量 `-e BILI_SESSDATA=xxxx%2C...`
-
-> 环境变量优先级高于配置文件。设了 `BILI_SESSDATA` 之后，网页里再登录也不会生效，
-> 想用网页登录就别传这个环境变量。
-
-容器里也能直接跑 CLI：
-
-```bash
-docker exec -it bmusic python3 bmusic/cli.py search "晴天 周杰伦"
-docker exec -it bmusic python3 bmusic/cli.py get BV1BZbSzZEGT -f flac
-```
-
-容器里没有桌面环境，所以任务行不提供「在文件夹中显示」，改成了 **📋 复制路径**：
-复制出来的是**宿主机上的真实路径**（容器内 `/music/...` 会按 `BMUSIC_HOST_PATH` 换算），
-贴到 Finder「前往 → 前往文件夹」或资源管理器地址栏就能直接跳过去。
+- **发现与解析**：B 站关键词 / 风格搜索、BV 号、普通视频链接与 `b23.tv` 短链解析、分 P 选择。
+- **网页体验**：全新响应式界面、在线试听与拖动进度、批量下载、SSE 实时进度、最近搜索与收藏（保存在浏览器）。
+- **默认最高可用音质**：默认格式为 `flac`，始终按「FLAC 优先、码率降序」选取当前账号可用的最高档音轨；登录大会员账号后可获取 Hi-Res 无损音轨。可在网页设置中切换 MP3 / M4A / FLAC / WAV。
+- **下载引擎**：并发下载、断点续传、磁盘 LRU 缓存、取消 / 重试、FFmpeg 转码、自动写入标签与封面、自定义命名、重复检测、同曲高音质升级。
+- **歌曲信息匹配**：QQ 音乐、网易云音乐、iTunes 匹配，智能评分、批量识别与自动重命名。
+- **任务持久化**：任务队列保存在 SQLite，服务重启后恢复未完成任务；失败或已取消的记录可单条删除，不影响磁盘上的音频文件。
+- **独立部署**：原生 Axum Web 服务；提供 Docker 离线镜像包与静态独立二进制，服务器无需安装 Python。
 
 ## 快速开始
 
-### 0. 一条命令起服务
+### 使用 GitHub Releases 发布包
 
-```bash
-cd ~/bmusic
-./bmusic/start.sh            # 启动（已在跑就直接提示地址）
-./bmusic/start.sh status     # 看状态
-./bmusic/start.sh stop       # 停止
-./bmusic/start.sh log        # 看日志
+在 [Releases](https://github.com/qinghe1234/bmusic/releases) 下载对应平台的离线包：
+
+| 文件 | 内容 |
+| --- | --- |
+| `bmusic-rust-docker-linux-amd64.zip` | Linux amd64 Docker 离线镜像、`compose.yaml`、说明与许可证 |
+| `bmusic-rust-docker-linux-arm64.zip` | Linux arm64 Docker 离线镜像、`compose.yaml`、说明与许可证 |
+| `bmusic-rust-binary-linux-amd64.tar.gz` | Linux x86_64 静态可执行文件（musl），需系统已安装 `ffmpeg` / `ffprobe` |
+| `bmusic-rust-binary-macos-arm64.tar.gz` | macOS Apple Silicon 可执行文件，需系统已安装 `ffmpeg` / `ffprobe` |
+
+**Docker 离线包**：解压后进入包含 `image.tar` 的目录。需要 Docker 与 Docker Compose；镜像内已包含 FFmpeg，无需额外安装 Python、SQLite 或 FFmpeg。
+
+```sh
+docker load -i image.tar
+docker compose up -d
+curl -fsS http://127.0.0.1:8771/healthz
 ```
 
-然后浏览器打开 **http://127.0.0.1:8770/**
+`compose.yaml` 固定使用包内镜像并设置 `pull_policy: never`，不会联网拉取其他镜像。网页默认只监听服务器本机 8771 端口；远程请使用 SSH 隧道（在客户端执行 `ssh -N -L 18771:127.0.0.1:8771 user@server` 后访问 [http://127.0.0.1:18771/](http://127.0.0.1:18771/)），或在反向代理上配置 HTTPS 与访问认证。
 
-### 1. 网页界面（推荐）
+**独立二进制**：
 
-```bash
-cd ~/bmusic
-python3 bmusic/cli.py ui
+```sh
+tar -xzf bmusic-rust-binary-linux-amd64.tar.gz
+cd bmusic-rust-binary-linux-amd64
+./bmusic-probe serve
 ```
 
-浏览器打开 <http://127.0.0.1:8770>。
+macOS 发布包未签名，若首次运行被系统拦截，请在「系统设置 → 隐私与安全性」中允许。
 
-界面分三层：顶部是搜索栏，中间是结果卡片，**底部悬浮着一块下载面板**（可收起成右下角小胶囊）。
+### 从源码运行
 
-### 两种用法
+需要较新的 Rust 工具链（支持 edition 2024）以及本机安装的 `ffmpeg`、`ffprobe`。在项目根目录执行：
 
-**A. 复制链接直接下（最省事）**
-
-把 B 站视频链接粘进搜索框就行，**不用点任何按钮，粘贴即开始下载**：
-
-```
-https://www.bilibili.com/video/BV1zXd8B9EEd?spm_id_from=333.788.player.switch&vd_source=...
+```sh
+cargo run --locked --release -- serve
 ```
 
-- 整条链接带着 `?spm_id_from=...&vd_source=...&trackid=...` 一堆参数也没关系，自动提 BV 号
-- 只贴 `BV1zXd8B9EEd` 也行
-- 链接带 `&p=3` 会**自动只下第 3P**
-- 手机 App 分享出来的 `https://b23.tv/xxxx` 短链也支持（自动跟随跳转）
-- App 分享的整段文案（「【标题】 https://b23.tv/xxx 好听」）也认
-- 也可以在搜索框里 `Ctrl+V` 或点「📋 粘贴链接」按钮
+然后打开 [http://127.0.0.1:8771/](http://127.0.0.1:8771/)。也可以直接运行编译产物 `bmusic-probe serve --host 127.0.0.1 --port 8771`；命令行参数优先于环境变量。
 
-**B. 搜歌名，挑着下**
+### 从源码构建 Docker 镜像
 
-1. 输入歌名 / 歌手，回车
-2. 卡片左上角 ▶ **可以先试听**（不下载，直接串流播放，进度条可拖）
-3. 点卡片本体勾选（多 P 合集会弹出选集面板，可全选）
-4. 悬浮面板里选格式 → 「下载所选」
-5. 下完点行尾 **📋** 复制文件完整路径（宿主机路径），或点 **✏️** 就地改歌名/歌手/专辑/封面
-
-默认保存到 `~/Music/bilibili`，页面上「打开目录」可直接跳过去。
-
-### 界面上的几个小设计
-
-| 位置 | 行为 |
-|---|---|
-| 底部面板 | 一直悬浮在信息流上方，可点「—」收成右下角胶囊，**状态记在 localStorage**，刷新后保持 |
-| 卡片 ▶ | 试听（不落盘）；再点暂停；点另一首自动换歌 |
-| 播放条 | 出现在面板正上方，显示歌名 / UP 主 / 音质 / 进度，可拖进度条 |
-| 任务行 ✏️ | 就地展开编辑区，可以直接填歌手/歌名/专辑、联网猜、换封面，不用弹窗 |
-| 任务行 📋 | 复制文件在宿主机上的完整路径；非 https 页面自动回退到 textarea 复制 |
-| 已存在 | 同一首歌重复下载时显示灰条 + `已存在 · 10.3 MB`，不会生成 `晴天 (2).mp3` |
-
-### 2. 命令行：搜索 + 直接下第一个结果
-
-```bash
-python3 bmusic/cli.py get "晴天 周杰伦" -y
+```sh
+docker compose up -d --build
+curl -fsS http://127.0.0.1:8771/healthz
+docker compose logs --tail 30 web
 ```
 
-### 3. 命令行：按 BV 号 / 链接下载
+镜像内已安装 `ffmpeg`、`curl`，并暴露 `/healthz` 健康检查。Compose 默认只向服务器本机发布 8771 端口，`BMUSIC_BIND`、`BMUSIC_PORT` 控制宿主机监听地址。音乐、磁盘缓存、配置分别落在 `music`、`cache`、`settings` 三个卷；也可以把音乐卷换成宿主目录并设置 `BMUSIC_HOST_PATH` 让网页显示宿主路径。
 
-```bash
-python3 bmusic/cli.py dl BV1BZbSzZEGT
+在 Compose 中设置 `BMUSIC_MUSIC_VOLUME=/绝对路径` 可将文件保存在宿主机目录，请确保容器用户 UID `65532` 可以写入该目录。设置 `BMUSIC_HOST_PATH` 只改变任务的路径显示。
 
-# 整条链接，参数再长也能自动提 BV 号
-python3 bmusic/cli.py dl "https://www.bilibili.com/video/BV1zXd8B9EEd?spm_id_from=333.788.player.switch&vd_source=79cc99&trackid=web_related_0.router-related-2589621-k2x2j.1795788435954.117"
+> 页面没有独立的访问认证，所有访问者共享登录状态、任务和文件。请保持默认的本机监听，远程使用 SSH 隧道，或在反向代理上配置 HTTPS 和访问认证并保留请求的 Host。停止服务使用 `docker compose down`。
 
-python3 bmusic/cli.py dl "https://www.bilibili.com/video/BV1fx411N7bU?p=3"
-python3 bmusic/cli.py dl BV1fx411N7bU -P 3          # 合集只下第 3P
-python3 bmusic/cli.py dl BV1BZbSzZEGT -f flac
+## 使用网页
+
+- 在「发现音乐」搜索关键词，或选择风格。输入单个视频链接或 BV 号会直接发起下载，多分 P 合集会先让你选集。点封面上的播放按钮可以试听，点击标题可以多选，按 `/` 聚焦搜索框。
+- 右上角可以填写或清空 `SESSDATA` 管理 B 站登录状态，保存后即时生效。下载默认使用 `flac` 最高可用音质；在设置中手动选择格式后会记住你的选择。
+- 「我的收藏」、最近搜索和下载偏好保存在当前浏览器。收藏不随服务器账号同步，清除浏览器站点数据会删除这些内容。
+- 「下载管理」可以筛选进度、重试、取消、编辑标签、直接下载服务器上的音频，或删除失败 / 已取消的记录。批量操作栏仅在有选中项时显示。
+- HTML、样式、脚本和[原创插画](ARTWORK.md)随可执行文件打包。更新 `web/` 后重新编译即可部署。
+
+## 下载格式与音质
+
+支持的下载格式：`mp3`、`m4a`、`flac`、`wav`、`aac`、`opus`。默认格式为 `flac`：音轨始终按 `flac 优先、码率降序` 选取当前账号可用的最高档（登录大会员可拿到 Hi-Res 无损），不指定 `format` 时直接保存无损文件。转为 FLAC 无法恢复有损音源已丢失的信息。
+
+网页提供 MP3、M4A、FLAC、WAV。前三种支持内嵌封面，WAV 可另存封面；裸 AAC 的标签功能有限。M4A 遇到兼容的 AAC 音轨会直接封装。
+
+同一路径的成品通过标签查重。旧文件记录了原始码率时，若新音轨的码率高出 5% 以上，会在转码成功后替换同曲文件。可用 `tag_mode` 选择文件名的 `_SQ` 或 `_HQ` 标记。
+
+## 环境变量
+
+| 变量 | 说明 | 默认 |
+| --- | --- | --- |
+| `BMUSIC_HOST` / `BMUSIC_PORT` | Web 监听地址与端口 | `127.0.0.1` / `8771` |
+| `BMUSIC_OUT` | 音乐保存目录（按歌手分子目录） | `~/Music/bilibili`，容器内 `/music` |
+| `BMUSIC_WORKERS` | 同时进行的下载 / 转码任务数 | `3` |
+| `BMUSIC_CACHE_DIR` | 音轨缓存目录，保存断点、已下载音轨与长度记录 | 系统临时目录下的 `bmusic-cache`，容器内 `/cache` |
+| `BMUSIC_CACHE_MAX` | 缓存上限（字节），下载完成后按最近使用时间清理，设为 0 停用 | 本机 1 GiB，Compose 8 GiB |
+| `BMUSIC_CONFIG` | 配置文件路径（保存 `sessdata`、格式与命名设置） | 可执行文件同目录，其次 `~/.config/bmusic/config.json` |
+| `BMUSIC_DB` | Web 任务 SQLite 文件路径 | 本机 `~/.local/share/bmusic/tasks.sqlite3`；显式设置 `BMUSIC_CONFIG` 后默认放在该配置文件旁，容器内 `/data/tasks.sqlite3` |
+| `BILI_SESSDATA` | B 站登录 Cookie 值，设置了则以它为准 | 空（匿名） |
+| `BMUSIC_HOST_PATH` | 容器内 `/music` 对应的宿主机路径，用于网页显示「宿主路径」 | 空 |
+
+未设置 `BILI_SESSDATA` 时，网页右上角可填写或清空 `SESSDATA`。配置文件包含登录信息，请勿分享；登录凭据不包含在任何发布包中。
+
+## 实时进度与任务恢复
+
+下载管理和首页最近下载共用一条 SSE 连接。下载进度按实际收到的字节计算，采样后显示速度和预计剩余时间；转码进度按 FFmpeg 已处理的音频时长单独计算。时长未知时显示活动条，处理成功后显示已完成。页面连接时先读取完整快照，之后接收任务变化；连接中断时暂时改用定时刷新，重新连接后自动同步。
+
+使用 Nginx 反向代理时，请为 `/api/tasks/events` 关闭响应缓冲和缓存（`proxy_buffering off;`、`proxy_cache off;`），读取超时建议设为 60 秒或更长。服务空闲时每 15 秒发送一次心跳。
+
+- 排队、解析、下载和转码中的任务会重新入队，沿用原来的格式、标签、封面和命名设置。当前登录账号有权限且缓存仍在时，可以复用下载断点或完整音轨。中断的转码从头执行。
+- 完成、失败和已取消的记录会保留。失败和已取消的任务需要手动点「重试」；也可以点「删除」只移除这条记录，不会删除已生成的音频文件。已确认的取消请求不会在重启时恢复下载。
+- 「清空已结束」会永久删除已结束的队列记录，保留音频文件。旧版 Python 版仅存在内存中的任务不会自动导入；网页上次的下载参数随任务保存，登录凭据仍由单独的配置文件或环境变量管理。
+- 同一任务数据库只供一个 Web 服务调度。SQLite 使用 WAL 模式，建议将数据库放在本地磁盘，音乐目录可单独挂载。迁移时先停止服务，再备份配置与整个数据库目录，保持输出和缓存路径一致。
+- Docker Compose 复用 `settings` 卷保存配置和任务库；从旧版更新时保留 `settings`、`music`、`cache` 三个卷，避免运行 `docker compose down -v`。
+
+## 命令行
+
+构建后可直接使用 `target/release/bmusic-probe`：
+
+```sh
+./target/release/bmusic-probe serve
+
+# 搜索、视频信息、歌曲信息匹配与标签读取
+./target/release/bmusic-probe search "Rust 编程入门" -n 3
+./target/release/bmusic-probe video BV1hp4y1k7SV -P 2
+./target/release/bmusic-probe lookup "雨夜" --seconds 279
+./target/release/bmusic-probe lookup "雨夜" --seconds 279 --sdk
+./target/release/bmusic-probe tags "/path/to/song.flac"
+
+# 直接下载：BV 号 / 视频链接 / 分享文本或 b23.tv 短链，可一次给多个目标
+./target/release/bmusic-probe download BV1GQSNz2EBj -f mp3
+./target/release/bmusic-probe download "【分享】 https://b23.tv/hKcawQu" -f flac -P 1 -o ~/Music/bilibili
 ```
 
-### 4. 只搜索看看
+`tags` 用 Lofty 只读检查本地音频的标签、图片数量、时长和码率。`serve` 子命令启动 Web 服务。
 
-```bash
-python3 bmusic/cli.py search "周杰伦" --order click -n 20
+`download` 子命令与网页使用同一条流水线：音轨选择、无损优先、信息匹配（QQ 音乐 / 网易云 / iTunes）、猜歌名与歌手、标签与封面写入、`_SQ` / `_HQ` 标记、按歌手分目录、同视频查重与同歌高音质升级。它不需要启动 Web 服务，也不需要浏览器：
+
+- `-f, --format`：`flac`（默认，保留最高音质）、`mp3`、`m4a`、`wav`、`aac`、`opus`。
+- `-o, --out`：指定保存目录，默认取 `BMUSIC_OUT` 或 `~/Music/bilibili`。
+- `-P, --part`：分 P 序号，优先于链接里的 `?p=`；多个目标时全部使用该分 P。
+- 读取 `BILI_SESSDATA`（或配置里的登录会话）获取大会员音轨；进度输出到 stderr，结果以 JSON 输出到 stdout；任一目标失败时退出码为 1，批量模式下其余目标仍会继续。
+- 下载行为（命名模板、`subdir`、`tag_mode`、`save_cover`、`auto_guess`）沿用配置文件里的命名设置，可在网页的「命名设置」里修改。
+
+## HTTP 接口
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /`、`/index.html` | 网页（编译时内嵌） |
+| `GET /healthz` | 健康检查，返回 `{"status":"ok"}` |
+| `GET /api/search?q=&order=&page=` | B 站关键词搜索 |
+| `GET /api/resolve?url=` | 解析 BV 号 / 视频链接 / 短链接，返回视频信息与分 P |
+| `GET /api/pages?bvid=` | 分 P 列表 |
+| `GET /api/preview?bvid=&part=&q=` | 选择音轨并返回试听地址 |
+| `GET /api/stream?bvid=&cid=&q=` | 音轨转发（支持 `Range`，命中磁盘缓存则直接读本地） |
+| `GET /api/img?url=&w=` | 图片代理（B 站图床支持按宽度生成缩略图） |
+| `GET /api/tasks` | 任务列表、输出目录；数据库写入异常时返回 `storage_error` |
+| `GET /api/tasks/events` | SSE 事件流：`snapshot` 完整任务列表、`upsert` 新增或更新任务、`progress` 进度（`id`、`percent`、`got`、`total`） |
+| `GET /api/file?id=` | 以附件形式下载已完成任务的音频文件 |
+| `GET /api/lookup` | 按任务 / 标题 / 歌手 / 时长联网匹配真实歌曲信息 |
+| `GET /api/guess?title=` | 从标题猜测歌名与歌手 |
+| `GET /api/cover?id=` | 提取任务文件内嵌封面 |
+| `GET /api/config` | 输出目录、命名设置、登录状态 |
+| `POST /api/login` | `{"sessdata":"..."}`，空字符串表示退出登录 |
+| `POST /api/download` | `{"items":[{"bvid","part","title","author"}],"format":"flac",...命名参数}` |
+| `POST /api/retag` | `{"id","artist","title","album","cover_url"}` 修改标签并按新信息改名 |
+| `POST /api/autorename` | `{"ids":[],"apply":true,"scan":true}` 批量联网识别并改名（含扫描输出目录） |
+| `POST /api/reveal` / `POST /api/open-dir` | 桌面环境打开文件 / 目录；无桌面环境返回路径提示 |
+| `POST /api/task` | `{"id":"任务 ID","action":"cancel"}` 取消任务，`retry` 重试失败或取消的任务，`delete` 只删除失败或已取消的任务记录 |
+| `POST /api/clear` | 清除已完成、失败和已取消的任务记录，保留文件 |
+
+## 项目结构
+
+```text
+src/            Rust 后端：B 站接口、下载缓存、转码、命名、信息匹配、任务与 Web
+web/            编译时内嵌的网页、样式、脚本与插画
+ARTWORK.md      原创插画说明
+Cargo.toml      Rust 项目配置
+Dockerfile      Docker 镜像（含 FFmpeg）
+compose.yaml    Docker Compose 部署
 ```
 
-### 5. Agent Skill 客户端：多 P 批量下载
+## 分支与发布
 
-`skills/bmusic/` 是一个通过 HTTP 调用 bmusic 服务的轻量客户端（只依赖 Python 标准库），可作为 DSH/Agent Skill 安装（把 `skills/bmusic/` 放进 `~/.dsh/skills/bmusic/`）。
+| 分支 / 标签 | 说明 |
+| --- | --- |
+| `main` | Rust 版，当前主版本 |
+| [`python`](https://github.com/qinghe1234/bmusic/tree/python) | 原 Python 版，保留旧版代码与文档 |
+| [`v2.0.0-rust`](https://github.com/qinghe1234/bmusic/releases/tag/v2.0.0-rust) | Rust 版发布，附带 Docker 离线包与独立二进制 |
 
-```bash
-export BMUSIC_URL=http://<主机>:8770
-skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p all       # 合集全部 P
-skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p 1-10      # 范围
-skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p 1,2,5-8   # 多选 / 多段
-skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -f flac      # 不填 -p 时多 P 合集默认全下
-skills/bmusic/scripts/bmusic get BV1q4FTeBEMj -p all --no-wait
+## 开发与离线检查
+
+```sh
+cargo test --locked --offline
+cargo fmt --check
+cargo clippy --locked --offline --all-targets -- -D warnings
 ```
 
-批量下载会等到所有任务结束（或超时）并输出完成/失败汇总；`--no-wait` 只提交任务，之后用 `skills/bmusic/scripts/bmusic tasks` 查看队列。
-
----
-
-## 常用参数
-
-| 参数 | 说明 |
-|---|---|
-| `-o, --output` | 保存目录，默认当前目录（网页版默认 `~/Music/bilibili`） |
-| `-f, --format` | `mp3` `m4a` `flac` `wav` `aac` `opus`，默认 `mp3` |
-| `--bitrate` | 有损编码码率，默认 `320k` |
-| `--no-cover` | 不嵌入封面 |
-| `-P, --part` | 只下指定分 P（合集 / 多 P 视频） |
-| `--order` | 搜索排序：`click` 播放量 / `pubdate` 最新 / `stow` 收藏 |
-| `-n, --number` | `get` 下前 N 个结果 |
-| `-y, --yes` | 跳过确认 |
-| `--artist` | 手动指定歌手（覆盖自动识别） |
-| `--title` | 手动指定歌名 |
-| `--album` | 手动指定专辑 |
-
-### 环境变量
-
-| 变量 | 作用 |
-|---|---|
-| `BILI_SESSDATA` | B 站登录 cookie，登录后能拿到更高码率 / 会员音质 / Hi-Res |
-| `BMUSIC_HOST` / `BMUSIC_PORT` | 网页服务监听地址，默认 `127.0.0.1:8770` |
-| `BMUSIC_OUT` | 网页版默认保存目录 |
-| `BMUSIC_WORKERS` | 网页版并发下载线程数，默认 3 |
-| `FFMPEG` | 手动指定 ffmpeg 路径 |
-
-### 登录（推荐，一次配好长期有效）
-
-**方式一：网页上点一下**（最省事）
-
-打开 <http://127.0.0.1:8770> → 右上角点「🔑 未登录」→ 粘贴 SESSDATA → 确定。
-成功后按钮会变成绿色「🔓 你的昵称」，之后所有下载都自动带登录态。
-SESSDATA 会存进 `bmusic/config.json`（权限 600），重启服务不用再填。
-
-**方式二：命令行一次性**
-
-```bash
-export BILI_SESSDATA="xxxxx%2Cxxxxx%2Cxxxxx*xx"
-python3 bmusic/cli.py ui
-```
-
-**SESSDATA 从哪拿**
-
-浏览器登录 B 站 → F12 → Application（应用）→ Cookies → `https://www.bilibili.com`
-→ 找到 `SESSDATA` → 复制 Value 那整串（很长，包含 `%2C` 这种转义，**原样全复制**）。
-
-**登录能带来什么**
-
-| | 未登录 | 登录 |
-|---|---|---|
-| 搜索被 -412 风控 | 偶尔 | 基本不会 |
-| 普通视频 192K 音轨 | ✅ | ✅ |
-| 大会员视频 / 番剧 / 付费课程 | ❌ | 有会员则可下 |
-| Hi-Res 无损 / 杜比音轨 | ❌ | 需要大会员 |
-
-配置文件长这样，也可以手动改：
-
-```json
-{ "sessdata": "你从浏览器复制的那串，通常长这样：xxxxxxxx%2C1799..." }
-```
-
-优先级：`--sessdata` 参数 > 环境变量 `BILI_SESSDATA` > `bmusic/config.json`。
-
----
-
-## 下载时就会自动核对歌曲信息
-
-不用等下完再手点识别：**音轨还在下载的时候，程序就并行去 QQ 音乐 / iTunes / 网易云查这首歌**，
-下完立刻用查到的真实歌名、歌手、专辑和正版专辑封面落盘。分数不够就退回原标题，不会硬套。
-
-匹配靠三件事投票：
-
-| 信号 | 权重 | 说明 |
-|---|---|---|
-| 时长吻合 | ≤2s +90 / ≤5s +55 / ≤12s +20 | 最强信号，视频总时长和歌曲时长能对上基本就定了 |
-| 歌名一致 | 完全相等 +130 / 包含 +55 | 比对前会剥掉「【1st JAY】」这类版本水印 |
-| 歌手出现在 UP 主名 / 合集标题里 | +50 / +40 | UP 主就是歌手本人 → 原唱；合集叫「周杰伦全MV」→ 分 P 也能认出来 |
-
-合集分 P 只拿**该 P 自己的时长**去比（几百 P 加起来的总时长拿来匹配等于瞎蒙），
-单 P 视频也不会用它的分 P 名（那常是 UP 主随手写的「3.27 太阳」）。
-
-## 命名规则 · 封面 · 改作者
-
-### 文件名长什么样
-
-默认按「艺术家 - 歌名 + 音质标记」命名，并且按艺术家分目录，方便直接扔进音乐库：
-
-```
-黄霄雲/黄霄雲 - 星辰大海_SQ.flac
-张信哲、黄霄雲/张信哲、黄霄雲 - 画心 (Live)_SQ.flac
-周杰伦/周杰伦 - 晴天_HQ.mp3
-```
-
-| 规则 | 说明 |
-|---|---|
-| `{artist} - {title}{tag}` | 默认模板，可在 `bmusic/config.json` 的 `template` 里改 |
-| `subdir: "artist"` | 按艺术家建子目录；设成 `""` 就全部平铺在一个目录 |
-| `_SQ` / `_HQ` | `_SQ` = 源本身是 FLAC/无损，`_HQ` = 源是有损 AAC 转出来的 |
-| `tag_mode` | `auto` 按源自动判断 / `sq` 一律加 `_SQ` / `hq` 一律 `_HQ` / `off` 不加标记 |
-| 多人 | 用「、」连接，跟 QQ 音乐和用户音乐库的习惯一致 |
-
-### 封面
-
-- 下载时自动把封面**嵌进文件**（ID3 的 APIC / FLAC 的 PICTURE），播放器直接显示
-- 勾选 `cover.jpg` 还会在歌曲同目录额外存一份 `cover.jpg`，给某些只认外部封面的播放器用
-- 联网识别时封面会换成 QQ 音乐 500×500 的正版专辑封面（原来是 B 站视频截图）
-
-### 两种改名方式
-
-**单个改**：任务完成后点行尾的 ✏️，弹窗里可以直接改歌手 / 歌名 / 专辑 / 封面，保存后文件会按新规则改名、目录也跟着换。
-
-**联网识别**（推荐）：弹窗里点 `🔍 联网识别`，会同时查 **QQ 音乐 / iTunes / 网易云**，拿歌名 + 歌手 + 时长三个维度打分，把最像的那条列出来。点一条就自动填好，点保存即改名。
-
-打分很依赖**时长**：B 站视频的音轨时长和正版歌曲时长通常差不到 1 秒，靠这个能精准挑出正确版本，而不是撞名撞到翻唱。
-
-**批量识别**：任务栏的 `🔍 全部识别` 会对所有已完成的歌跑一遍联网查询，分数够高的直接改名，太低的跳过（避免张冠李戴）。
-
----
-
-## 音质说明
-
-音轨从 DASH 流里挑，按码率从高到低：
-
-| 清晰度 id | 含义 |
-|---|---|
-| 30251 | Hi-Res 无损（FLAC） |
-| 30250 | 杜比全景声 |
-| 30280 | 192K |
-| 30232 | 132K |
-| 30216 | 64K |
-
-另外若有 `dash.flac.audio` 会优先用真 FLAC 源。
-
-注意：**音轨质量取决于 UP 主上传的源**。很多视频本身就是 132K AAC，转成 320k mp3 只是封装变化，不会凭空变清晰；要真无损得原视频带了 Hi-Res 且账号有权限。
-
-`-f flac` 是从 AAC 源无损转封装成 FLAC 容器（不二次损失，但也不是真无损），只有源本身是 FLAC 时才是真无损。
-
----
-
-## 界面设计与实现细节
-
-配色 token、组件结构、交互清单、响应式断点、对比度实测值和调试/回滚方法，都写在 **[UI.md](bmusic/UI.md)** 里。
-
----
-
-## 网页版 API
-
-界面上所有操作都能直接调接口，方便写脚本：
-
-```
-GET  /api/search?q=关键词&page=1&order=click     搜索
-GET  /api/resolve?url=<链接或BV号>                链接/BV 号 → 视频信息（含分 P）
-POST /api/login                                  更新 SESSDATA（空串=退出）
-GET  /api/pages?bvid=BV1xx                       取分 P 列表
-GET  /api/lookup?id=<任务id>                      联网查真实歌曲信息（QQ/iTunes/网易云）
-GET  /api/guess?title=<脏标题>                     纯本地解析歌名歌手
-GET  /api/cover?id=<任务id>                       取已嵌入的封面图
-GET  /api/img?url=<图片地址>&w=320               图片代理（绕开图床防盗链，w 为缩略宽）
-GET  /api/preview?bvid=BV1xx&part=1              取试听流地址（最高音轨）
-GET  /api/stream?bvid=BV1xx&cid=..&q=30280       音轨流转发（支持 Range，可拖进度条）
-POST /api/retag      {"id":"..","artist":"..","title":"..","album":"..","cover_url":".."}
-                                                  改标签 + 按规则改名 + 换封面
-POST /api/autorename {"apply":true}               批量联网识别并改名
-GET  /api/tasks                                  任务队列状态（每项带 host_path 宿主路径）
-GET  /api/config                                 配置信息
-POST /api/download   {"items":[{"bvid":"..","part":1}],"format":"mp3"}
-POST /api/reveal     {"id":"任务id"}             定位文件（无桌面环境下返回提示）
-POST /api/open-dir                               打开保存目录
-POST /api/clear                                  清空已完成任务
-```
-
----
-
-## 实现要点
-
-**WBI 签名**：B 站 2023 年后给 web 接口加了 `w_rid` 签名。流程是从 `/x/web-interface/nav` 拿 `wbi_img.img_url` 和 `sub_url`，取文件名拼成 raw 串，按 64 位重排表 `MIXIN_KEY_ENC_TAB` 打乱取前 32 位得 mixin key；参数剔除 `[!'()*]`、按 key 排序 urlencode、加 `wts` 时间戳，最后 `md5(query + mixin_key)` 就是 `w_rid`。
-
-**防 -412**：先请求 `/x/frontend/finger/spi` 拿 `b_3` / `b_4`，写进 cookie 的 `buvid3` / `buvid4`。不带这个搜索接口大概率返回 -412 风控。
-
-**防盗链**：下载音轨的 CDN 要求 `Referer: https://www.bilibili.com/` + 桌面 UA，否则 403。
-
-**分 P**：`/x/web-interface/view` 返回的 `pages` 数组每项有独立 `cid`，playurl 必须用对应 P 的 cid 才能拿到该 P 的音轨。
-
-**免转码路径**：如果目标格式是 m4a、不要封面、且源就是 `audio/mp4`，直接 `ffmpeg -c copy` remux，不重编码，秒完成且零损失。
-
----
-
-## 常见问题
-
-**搜索报 -412 / 空结果**
-B 站风控，换网络或加 `BILI_SESSDATA`。频繁搜索也会触发，等一下再试。
-
-**下载 403**
-CDN 防盗链，检查请求头是否带 Referer。代码里已经处理，若自己改代码注意别丢。
-
-**转码很慢**
-默认 320k mp3 是重编码。要快就用 `-f m4a`（走 remux）或 `-f flac`（编码快）。
-
-**文件名太长**
-`build_name` 会截到 120 字符，超长会自动加序号防覆盖。
-
-**ffmpeg not found**
-```bash
-brew install ffmpeg
-# 或指定路径
-export FFMPEG=/opt/homebrew/bin/ffmpeg
-```
-
----
-
-## 原理链路
-
-```
-关键词
-  └─ WBI 签名 → /x/web-interface/wbi/search/type → 视频列表（bvid / 标题 / UP / 时长 / 封面）
-       └─ /x/web-interface/view → cid + pages（分 P）
-            └─ /x/player/wbi/playurl (fnval=4048) → dash.audio[] 各码率音轨 URL
-                 └─ urllib 流式下载 .m4s → 临时目录
-                      └─ ffmpeg 转码 + ID3 标签 + attached_pic 封面
-                           └─ "UP主 - 标题.mp3"
-```
----
-
-## 贡献
-
-```bash
-git clone https://github.com/qinghe1234/bmusic.git
-cd bmusic
-python3 bmusic/cli.py ui          # 本地起服务，改 web/index.html 刷新即生效
-```
-
-改完提交 PR 就行。几个原则：不引入第三方依赖、不破坏 `--help` 的命令行兼容性、
-界面改动请附截图。已知待办：歌手名简繁体统一（库里「黄霄云」与接口返回「黄霄雲」会分裂成两个目录）。
+测试使用临时目录和回环 HTTP 服务。安装 FFmpeg 和 ffprobe 后，可用本地静音样本验证转码、标签、封面、查重、升级和浏览器下载；测试不会访问真实媒体地址。
 
 ## 许可
 
-[MIT](LICENSE)
-
-## 说明
-
-仅供个人学习与自用备份。下载内容请自行确认使用范围，尊重版权方与 UP 主。
+项目遵循仓库中的 [LICENSE](LICENSE)。插画与美术资源说明见 [ARTWORK.md](ARTWORK.md)。原 Python 版说明与文档请查看 [`python` 分支](https://github.com/qinghe1234/bmusic/tree/python)。

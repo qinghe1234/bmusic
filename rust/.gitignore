@@ -1,8 +1,0 @@
-/target/
-/dist/
-/.idea/
-.DS_Store
-config.json
-*.sqlite3
-*.sqlite3-*
-*.sqlite3.lock

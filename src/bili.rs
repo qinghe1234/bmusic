@@ -15,7 +15,7 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-fn client(cookie: &str) -> Result<BpiClient> {
+pub(crate) fn client(cookie: &str) -> Result<BpiClient> {
     let mut builder = BpiClient::builder()
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(15));
@@ -145,10 +145,6 @@ impl Bili {
         Ok((uname, vip))
     }
 
-    pub async fn account(&self) -> Result<String> {
-        Ok(self.account_info().await?.0)
-    }
-
     pub async fn search(&self, keyword: String, page: u32, limit: u8) -> Result<Value> {
         self.ordered_search(keyword, page, limit, "").await
     }
@@ -251,16 +247,37 @@ pub struct Track {
     pub bandwidth: u64,
     pub codecs: String,
     pub mime: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
     backup_count: usize,
     #[serde(skip)]
     pub urls: Vec<String>,
 }
 
 impl Track {
+    pub fn source_format(&self) -> &'static str {
+        match self.codecs.to_ascii_lowercase().as_str() {
+            "flac" => "flac",
+            s if s.starts_with("mp4a")
+                || matches!(s, "ec-3" | "ac-3" | "eac3" | "ac3" | "aac" | "alac") =>
+            {
+                "m4a"
+            }
+            "opus" => "opus",
+            _ => "flac",
+        }
+    }
+
+    pub fn lossless(&self) -> bool {
+        self.kind == "flac"
+            || self.codecs.eq_ignore_ascii_case("flac")
+            || self.codecs.eq_ignore_ascii_case("alac")
+    }
+
     pub fn quality(&self) -> String {
         match self.kind {
-            "flac" => "Hi-Res 无损".into(),
-            "dolby" => "Dolby".into(),
+            "flac" => "FLAC 无损".into(),
+            "dolby" => format!("Dolby · {} kbps", self.bandwidth / 1000),
             _ => format!("{} kbps", self.bandwidth / 1000),
         }
     }
@@ -282,13 +299,17 @@ fn tracks(dash: DashInfo) -> Result<Vec<Track>> {
     let mut result: Vec<_> = audio
         .chain(flac)
         .chain(dolby)
-        .filter(|(_, s)| !s.base_url.trim().is_empty())
+        .chain(dash.video.into_iter().map(|s| ("video", s)))
+        .filter(|(_, s)| {
+            !s.base_url.trim().is_empty() || s.backup_url.iter().any(|v| !v.trim().is_empty())
+        })
         .map(|(kind, s)| Track {
             id: s.id,
             kind,
             bandwidth: s.bandwidth,
             codecs: s.codecs,
             mime: s.mime_type,
+            height: s.height,
             backup_count: s.backup_url.iter().filter(|v| !v.trim().is_empty()).count(),
             urls: std::iter::once(s.base_url)
                 .chain(s.backup_url)
@@ -296,14 +317,13 @@ fn tracks(dash: DashInfo) -> Result<Vec<Track>> {
                 .collect(),
         })
         .collect();
-    ensure!(!result.is_empty(), "未找到可用音轨");
-    result.sort_by_key(|s| std::cmp::Reverse((s.kind == "flac", s.bandwidth)));
+    ensure!(result.iter().any(|s| s.kind != "video"), "未找到可用音轨");
+    result.sort_by_key(|s| std::cmp::Reverse((s.kind != "video", s.lossless(), s.bandwidth, s.id)));
     Ok(result)
 }
 
 async fn load_tracks(client: &BpiClient, bvid: Bvid, cid: Cid) -> Result<Vec<Track>> {
-    // 显式请求当前登录账号可用的最高档音质（qn=127），大会员账号可拿到
-    // Hi-Res FLAC / 杜比音轨；列表随后按 flac 优先、码率降序排列，默认取第一条。
+    // qn 指定视频清晰度，音质以本次会话实际返回的 DASH 音轨为准。
     let params = VideoPlayUrlParams::from_bvid(bvid, cid)
         .format_flags(4048)
         .format_version(0)
@@ -332,7 +352,7 @@ impl Bili {
             .context("获取视频信息失败")
     }
 
-    async fn audio(&self, bvid: Bvid, cid: Cid) -> Result<Vec<Track>> {
+    async fn tracks(&self, bvid: Bvid, cid: Cid) -> Result<Vec<Track>> {
         self.streams
             .try_get_with((bvid.clone(), cid), load_tracks(&self.client, bvid, cid))
             .await
@@ -340,11 +360,39 @@ impl Bili {
     }
 
     pub async fn pick(&self, bvid: &Bvid, cid: Cid, id: Option<u64>) -> Result<Track> {
-        self.audio(bvid.clone(), cid)
+        self.tracks(bvid.clone(), cid)
             .await?
             .into_iter()
-            .find(|t| id.is_none_or(|id| id == t.id))
+            .find(|t| t.kind != "video" && id.is_none_or(|id| id == t.id))
             .context("音轨不可用")
+    }
+
+    pub async fn preview_audio(&self, bvid: &Bvid, cid: Cid) -> Result<Track> {
+        let tracks = self.tracks(bvid.clone(), cid).await?;
+        tracks
+            .iter()
+            .find(|t| t.kind == "audio" && t.codecs.starts_with("mp4a"))
+            .or_else(|| tracks.iter().find(|t| t.kind != "video"))
+            .cloned()
+            .context("音轨不可用")
+    }
+
+    pub async fn video_track(&self, bvid: &Bvid, cid: Cid, preview: bool) -> Result<Track> {
+        self.tracks(bvid.clone(), cid)
+            .await?
+            .into_iter()
+            .filter(|t| t.kind == "video")
+            .max_by_key(|t| {
+                let avc = t.codecs.starts_with("avc");
+                (
+                    preview && avc,
+                    preview && t.id <= 80,
+                    t.id,
+                    avc,
+                    t.bandwidth,
+                )
+            })
+            .context("当前账号没有可用的视频轨道")
     }
 
     #[cfg(test)]
@@ -364,7 +412,12 @@ impl Bili {
             let cid = select_cid(&view, page)?;
             let key = (bvid.clone(), cid);
             let cached = self.streams.contains_key(&key);
-            let audio = self.audio(bvid, cid).await?;
+            let audio: Vec<_> = self
+                .tracks(bvid, cid)
+                .await?
+                .into_iter()
+                .filter(|t| t.kind != "video")
+                .collect();
             items.push(json!({
                 "bvid": view.bvid, "title": view.title, "author": view.owner.name,
                 "pages": view.pages, "part": page, "cid": cid,
@@ -408,6 +461,26 @@ mod tests {
         .unwrap();
         assert_eq!(select_cid(&view, 2).unwrap().get(), 21);
         assert!(select_cid(&view, 3).is_err());
+    }
+
+    #[test]
+    fn source_quality_is_not_inferred_from_bitrate_or_container() {
+        let stream = |id, codec, rate| json!({"id":id,"codecs":codec,"baseUrl":"https://example.invalid/test","mimeType":"audio/mp4","bandwidth":rate});
+        let mut raw = json!({"duration":5,"video":[],"audio":[stream(30216,"mp4a.40.2",64000),stream(30280,"mp4a.40.2",192000)]});
+        let best = |d: &Value| {
+            tracks(serde_json::from_value(d.clone()).unwrap())
+                .unwrap()
+                .remove(0)
+        };
+        assert_eq!(best(&raw).id, 30280);
+        assert_eq!(best(&raw).source_format(), "m4a");
+        raw["dolby"] = json!({"type":1,"audio":[stream(30250,"ec-3",900000)]});
+        assert_eq!(best(&raw).kind, "dolby");
+        assert!(!best(&raw).lossless());
+        assert_eq!(best(&raw).source_format(), "m4a");
+        raw["flac"] = json!({"audio":stream(30251,"fLaC",600000)});
+        assert!(best(&raw).lossless());
+        assert_eq!(best(&raw).source_format(), "flac");
     }
 
     #[test]

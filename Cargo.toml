@@ -6,6 +6,8 @@ publish = false
 
 [dependencies]
 anyhow = "1"
+getrandom = "0.4"
+qrcode = { version = "0.14", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 bpi-rs = { version = "0.4", default-features = false, features = ["search", "video", "login"] }
 clap = { version = "4", features = ["derive", "env"] }

@@ -4,7 +4,6 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 pub const DEFAULT_TEMPLATE: &str = "{artist} - {title}{tag}";
-pub const LOSSLESS_BANDWIDTH: u64 = 800_000;
 
 static BAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[\\/:*?"<>|\r\n\t]+"#).unwrap());
 static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
@@ -30,10 +29,6 @@ pub fn safe_filename(name: &str, maxlen: usize) -> String {
     let mut name: String = name.chars().take(maxlen).collect();
     name.truncate(name.floor_char_boundary(224));
     name
-}
-
-pub fn is_lossless_source(kind: &str, bandwidth: u64) -> bool {
-    kind == "flac" || bandwidth >= LOSSLESS_BANDWIDTH
 }
 
 pub fn tag_enabled(tag_mode: &str) -> bool {

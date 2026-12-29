@@ -127,7 +127,7 @@ async fn run(
 
 pub struct AudioEncoding<'a> {
     pub bitrate: &'a str,
-    pub copy_aac: bool,
+    pub copy_source: bool,
 }
 
 /// 把 DASH 音轨转成目标格式，可选写入封面和元数据。进度以微秒计。
@@ -140,7 +140,10 @@ pub async fn transcode(
     encoding: AudioEncoding<'_>,
     progress: impl Fn(u64) + Sync,
 ) -> Result<()> {
-    let AudioEncoding { bitrate, copy_aac } = encoding;
+    let AudioEncoding {
+        bitrate,
+        copy_source,
+    } = encoding;
     let fmt = fmt.to_ascii_lowercase();
     ensure!(FORMATS.contains(&fmt.as_str()), "不支持的格式: {fmt}");
     let ff = ffmpeg_bin()?;
@@ -191,8 +194,8 @@ pub async fn transcode(
             }
         }
         "m4a" => {
-            let codec: &[&str] = if copy_aac {
-                &["-c:a", "copy"]
+            let codec: &[&str] = if copy_source {
+                &["-c:a", "copy", "-f", "mp4"]
             } else {
                 &["-c:a", "aac", "-b:a", bitrate]
             };
@@ -211,7 +214,12 @@ pub async fn transcode(
             }
         }
         "flac" => {
-            for value in ["-c:a", "flac", "-compression_level", "8"] {
+            let codec: &[&str] = if copy_source {
+                &["-c:a", "copy"]
+            } else {
+                &["-c:a", "flac", "-compression_level", "8"]
+            };
+            for &value in codec {
                 arg(&mut a, value);
             }
             if cover_file.is_some() {
@@ -226,7 +234,12 @@ pub async fn transcode(
             }
         }
         "opus" => {
-            for value in ["-c:a", "libopus", "-b:a", "192k"] {
+            let codec: &[&str] = if copy_source {
+                &["-c:a", "copy"]
+            } else {
+                &["-c:a", "libopus", "-b:a", "192k"]
+            };
+            for &value in codec {
                 arg(&mut a, value);
             }
         }
@@ -260,6 +273,43 @@ async fn ffprobe(args: &[&str], secs: u64) -> Option<String> {
     .ok()?
     .ok()?;
     Some(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub async fn mux_video(
+    video: &Path,
+    audio: &Path,
+    dst: &Path,
+    progress: impl Fn(u64) + Sync,
+) -> Result<()> {
+    let ff = ffmpeg_bin()?;
+    let mut args: Vec<OsString> = ["-y", "-hide_banner", "-loglevel", "error"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    for path in [video, audio] {
+        for s in ["-protocol_whitelist", "file,pipe", "-i"] {
+            arg(&mut args, s)
+        }
+        args.push(path.as_os_str().to_owned());
+    }
+    for s in [
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c",
+        "copy",
+        "-strict",
+        "-2",
+        "-movflags",
+        "+faststart",
+    ] {
+        arg(&mut args, s)
+    }
+    args.push(dst.as_os_str().to_owned());
+    run(&ff, &args, "合并视频失败", 1800, Some(&progress)).await?;
+    ensure!(tokio::fs::metadata(dst).await?.len() > 1024, "视频文件为空");
+    Ok(())
 }
 
 pub async fn probe_duration(path: &Path) -> f64 {
@@ -485,6 +535,71 @@ pub async fn retag(src: &Path, meta: &[(String, String)], cover: Option<&[u8]>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn preserve_flac_and_dolby_audio_without_reencoding() {
+        let Ok(ff) = ffmpeg_bin() else { return };
+        let temp = tempfile::tempdir().unwrap();
+        for (codec, format) in [("flac", "flac"), ("eac3", "m4a")] {
+            let input = temp.path().join(format!("input-{codec}.mp4"));
+            let output = temp.path().join(format!("saved.{format}"));
+            assert!(
+                Command::new(&ff)
+                    .args([
+                        "-nostdin",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "anullsrc=r=48000:cl=stereo",
+                        "-t",
+                        "4",
+                        "-c:a",
+                        codec,
+                        "-strict",
+                        "-2"
+                    ])
+                    .arg(&input)
+                    .status()
+                    .await
+                    .unwrap()
+                    .success()
+            );
+            transcode(
+                &input,
+                &output,
+                format,
+                None,
+                &[],
+                AudioEncoding {
+                    bitrate: "320k",
+                    copy_source: true,
+                },
+                |_| {},
+            )
+            .await
+            .unwrap();
+            let encoded = |path: PathBuf| {
+                let ff = ff.clone();
+                async move {
+                    let r = Command::new(ff)
+                        .args(["-nostdin", "-loglevel", "error", "-i"])
+                        .arg(path)
+                        .args(["-map", "0:a:0", "-c:a", "copy", "-f", "data", "pipe:1"])
+                        .output()
+                        .await
+                        .unwrap();
+                    assert!(r.status.success() && !r.stdout.is_empty());
+                    r.stdout
+                }
+            };
+            assert!(
+                encoded(input).await == encoded(output).await,
+                "{codec} 音频数据发生改变"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn probes_on_missing_file_are_soft() {

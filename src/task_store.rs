@@ -275,15 +275,20 @@ impl TaskQueue {
     }
 
     pub fn clear_finished(&mut self) -> Result<()> {
+        self.clear(false)
+    }
+
+    pub fn clear(&mut self, failed_only: bool) -> Result<()> {
         self.flush()?;
         if let Some(db) = &self.db {
             db.conn.execute(
-                "DELETE FROM tasks WHERE stage IN ('done','error','cancelled')",
-                [],
+                "DELETE FROM tasks WHERE stage IN ('error','cancelled') OR (stage='done' AND NOT ?1)",
+                [failed_only],
             )?;
         }
-        self.items
-            .retain(|_, t| !matches!(t.stage.as_str(), "done" | "error" | "cancelled"));
+        self.items.retain(|_, t| {
+            !matches!(t.stage.as_str(), "error" | "cancelled") && (failed_only || t.stage != "done")
+        });
         self.publish(|| TaskEvent::Reset);
         Ok(())
     }

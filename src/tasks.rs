@@ -309,6 +309,7 @@ pub struct ItemReq {
 #[serde(default)]
 pub struct DownloadReq {
     pub items: Vec<ItemReq>,
+    pub save_video: bool,
     pub format: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
@@ -388,10 +389,10 @@ pub fn enqueue_download(
     let fmt = req
         .format
         .as_deref()
-        .unwrap_or("flac")
+        .unwrap_or("auto")
         .trim()
         .to_ascii_lowercase();
-    if !convert::FORMATS.contains(&fmt.as_str()) {
+    if fmt != "auto" && !convert::FORMATS.contains(&fmt.as_str()) {
         return Err(format!("不支持的格式: {fmt}"));
     }
     let mut naming = Naming::load(&state.store);
@@ -507,8 +508,21 @@ pub fn enqueue_download(
             tag_mode: naming.tag_mode.clone(),
             auto_guess: naming.auto_guess,
         };
-        batch.push(task);
         created.push(id);
+        if req.save_video {
+            // 视频和音频各自持久化、重试和取消，视频失败不会丢失已完成的音频。
+            let mut video = task.clone();
+            video.id = new_id();
+            video.cancel = CancellationToken::new();
+            video.format = "mp4".into();
+            video.auto_guess = false;
+            video.created = now_secs();
+            batch.push(task);
+            created.push(video.id.clone());
+            batch.push(video);
+            continue;
+        }
+        batch.push(task);
     }
     state
         .tasks
@@ -586,7 +600,12 @@ async fn run_task(state: Arc<AppState>, id: String) {
             if t.cancel.is_cancelled() {
                 return;
             }
-            t.status = "下载中".into();
+            t.status = if t.format == "mp4" {
+                "下载视频"
+            } else {
+                "下载中"
+            }
+            .into();
             t.stage = "download".into();
             t.percent = percent;
             t.got = got;
@@ -603,7 +622,11 @@ async fn run_task(state: Arc<AppState>, id: String) {
             t.stage = "info".into();
         });
         let work = tempfile::tempdir()?;
-        download_into(&state, &task, progress, work.path()).await
+        if task.format == "mp4" {
+            video::download(&state, &task, progress, work.path()).await
+        } else {
+            download_into(&state, &task, progress, work.path()).await
+        }
     };
     let result = tokio::select! {
         biased;
@@ -636,6 +659,9 @@ async fn run_task(state: Arc<AppState>, id: String) {
                 .into();
                 t.size = outcome.size;
                 t.path = outcome.path.to_string_lossy().into_owned();
+                if let Some(ext) = outcome.path.extension().and_then(|e| e.to_str()) {
+                    t.format = ext.to_ascii_lowercase();
+                }
                 t.file_name = outcome.file_name.clone();
                 t.artist = outcome.artist.clone();
                 t.up_name = outcome.up_name.clone();
@@ -713,6 +739,9 @@ fn unique_path(dir: &Path, base: &str) -> PathBuf {
     dir.join(format!("{base}.{}.part", now_secs() as u64))
 }
 
+#[path = "video.rs"]
+mod video;
+
 async fn download_into(
     state: &AppState,
     task: &Task,
@@ -721,7 +750,7 @@ async fn download_into(
 ) -> Result<Outcome> {
     let fmt = task.format.to_ascii_lowercase();
     ensure!(
-        convert::FORMATS.contains(&fmt.as_str()),
+        fmt == "auto" || convert::FORMATS.contains(&fmt.as_str()),
         "格式应为 {:?}",
         convert::FORMATS
     );
@@ -848,7 +877,19 @@ async fn download_into(
     }
 
     let track: Track = bili.pick(&bv, cid, None).await?;
-    let real_lossless = naming::is_lossless_source(track.kind, track.bandwidth);
+    let auto = fmt == "auto";
+    let fmt = if auto {
+        track.source_format().to_owned()
+    } else {
+        fmt
+    };
+    let real_lossless = track.lossless()
+        && matches!(fmt.as_str(), "flac" | "wav" | "m4a")
+        && (fmt != "m4a" || (auto && track.codecs.eq_ignore_ascii_case("alac")));
+    update_task(state, &task.id, |t| {
+        t.quality = track.quality();
+        t.codec = track.codecs.clone();
+    });
     let tag_on = naming::tag_enabled(&task.tag_mode);
     let named_lossless = naming::resolve_lossless(&task.tag_mode, real_lossless);
     let args = NameArgs {
@@ -1025,7 +1066,8 @@ async fn download_into(
             &meta,
             convert::AudioEncoding {
                 bitrate: bitrate.trim(),
-                copy_aac: track.codecs.starts_with("mp4a.40"),
+                copy_source: (fmt == "m4a" && track.codecs.starts_with("mp4a.40"))
+                    || (auto && (fmt != "flac" || track.codecs.eq_ignore_ascii_case("flac"))),
             },
             |us| {
                 if seconds > 0. && us > 0 {
@@ -1142,6 +1184,9 @@ pub async fn apply_retag(
             .ok()
             .and_then(|map| map.get(tid).cloned())
     };
+    if task.as_ref().is_some_and(|t| t.format == "mp4") {
+        return Err("视频不支持编辑歌曲标签".into());
+    }
     let mut path = if !path_override.trim().is_empty() {
         PathBuf::from(path_override.trim())
     } else {
@@ -1407,6 +1452,9 @@ pub async fn autorename(state: &AppState, ids: &[String], apply: bool, scan: boo
     };
     let mut out = Vec::new();
     for t in snaps {
+        if t.format == "mp4" {
+            continue;
+        }
         if t.path.is_empty() || !tokio::fs::try_exists(&t.path).await.unwrap_or(false) {
             continue;
         }
@@ -1529,6 +1577,7 @@ pub async fn cli_download(
 ) -> std::result::Result<Value, String> {
     let (bvid, page) = crate::web::extract_bvid(state, target).await?;
     let req = DownloadReq {
+        save_video: false,
         items: vec![ItemReq {
             bvid: Some(bvid),
             part: Some(part.or(page).unwrap_or(1)),

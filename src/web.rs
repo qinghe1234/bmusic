@@ -93,12 +93,15 @@ fn router(state: Arc<AppState>) -> Router {
         .route("/api/cover", get(api_cover))
         .route("/api/config", get(api_config))
         .route("/api/login", post(api_login))
+        .route("/api/login/qr", post(qr_login::handle))
+        .layer(axum::Extension(qr_login::sessions()))
         .route("/api/download", post(api_download))
         .route("/api/retag", post(api_retag))
         .route("/api/autorename", post(api_autorename))
         .route("/api/reveal", post(api_reveal))
         .route("/api/open-dir", post(api_open_dir))
         .route("/api/clear", post(api_clear))
+        .route("/api/clear-failed", post(api_clear_failed))
         .route("/api/task", post(api_task))
         .layer(axum::middleware::from_fn(same_origin))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
@@ -368,10 +371,19 @@ async fn api_preview(
         Ok(c) => c,
         Err(e) => return err(StatusCode::BAD_REQUEST, format!("{e:#}")),
     };
-    let track = match bili.pick(&bv, cid, qid).await {
+    let audio = match qid {
+        Some(id) => bili.pick(&bv, cid, Some(id)).await,
+        None => bili.preview_audio(&bv, cid).await,
+    };
+    let track = match audio {
         Ok(t) => t,
         Err(e) => return err(StatusCode::BAD_GATEWAY, format!("{e:#}")),
     };
+    let video_src = bili
+        .video_track(&bv, cid, true)
+        .await
+        .ok()
+        .map(|_| format!("/api/stream?bvid={}&cid={}&kind=video", bvid, cid.get()));
     let secs = view
         .pages
         .iter()
@@ -397,6 +409,7 @@ async fn api_preview(
         "duration": secs,
         "quality": track.quality(),
         "codecs": track.codecs,
+        "video_src": video_src,
         "src": format!("/api/stream?bvid={}&cid={}&q={}", bvid, cid.get(), track.id),
     }))
     .into_response()
@@ -424,7 +437,12 @@ async fn api_stream(
         Ok(_) => return err(StatusCode::BAD_REQUEST, "分 P 不属于此视频"),
         Err(e) => return err(StatusCode::BAD_GATEWAY, e),
     }
-    let track = match bili.pick(&bv, cid, qid).await {
+    let selected = if qparam(&q, "kind") == "video" {
+        bili.video_track(&bv, cid, true).await
+    } else {
+        bili.pick(&bv, cid, qid).await
+    };
+    let track = match selected {
         Ok(t) => t,
         Err(e) => return err(StatusCode::BAD_GATEWAY, format!("{e:#}")),
     };
@@ -554,6 +572,7 @@ async fn task_events(State(state): State<Arc<AppState>>) -> impl IntoResponse {
 
 fn audio_mime(ext: &str) -> &'static str {
     match ext {
+        "mp4" => "video/mp4",
         "mp3" => "audio/mpeg",
         "m4a" => "audio/mp4",
         "flac" => "audio/flac",
@@ -791,6 +810,15 @@ async fn api_task(State(state): State<Arc<AppState>>, Json(body): Json<Value>) -
         Err(e) => err(StatusCode::BAD_REQUEST, e),
     }
 }
+async fn api_clear_failed(State(state): State<Arc<AppState>>) -> Response {
+    let mut queue = state.tasks.lock().unwrap();
+    let before = queue.len();
+    match queue.clear(true) {
+        Ok(()) => Json(json!({"ok":true,"removed":before-queue.len()})).into_response(),
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, format!("清理失败 {e:#}")),
+    }
+}
+
 async fn api_clear(State(state): State<Arc<AppState>>) -> Response {
     if let Err(e) = state.tasks.lock().unwrap().clear_finished() {
         return err(
@@ -917,7 +945,8 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Json<Value> {
     let mut obj = json!({
         "out_dir": state.out_dir.to_string_lossy(),
         "workers": state.workers,
-        "format": state.store.get("format").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| "flac".to_owned()),
+        "format": "auto",
+        "video_dir": state.out_dir.join("视频"),
         "naming": naming,
     });
     if let (Some(target), Some(extra)) = (obj.as_object_mut(), login.as_object()) {
@@ -927,6 +956,9 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Json<Value> {
     }
     Json(obj)
 }
+
+#[path = "qr_login.rs"]
+mod qr_login;
 
 async fn api_login(
     State(state): State<Arc<AppState>>,
@@ -944,7 +976,10 @@ async fn api_login(
     let Some(sess) = body.get("sessdata").and_then(Value::as_str) else {
         return err(StatusCode::BAD_REQUEST, "缺少 sessdata 字段");
     };
-    let sess = sess.trim().to_owned();
+    save_login(&state, sess.trim().to_owned()).await
+}
+
+async fn save_login(state: &AppState, sess: String) -> Response {
     if !sess.is_empty() {
         let probe = match crate::bili::Bili::with_cookie(&sess) {
             Ok(p) => p,
@@ -956,13 +991,15 @@ async fn api_login(
                     .into_response();
             }
         };
-        if let Err(e) = probe.account().await {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"ok": false, "error": format!("SESSDATA 无效或已过期（{e:#}）")})),
-            )
-                .into_response();
-        }
+        let (uname, vip) = match probe.account_info().await {
+            Ok(info) => info,
+            Err(_) => {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "无法验证 B 站账号，请检查登录状态或网络",
+                );
+            }
+        };
         if let Err(e) = state.store.update(&[("sessdata", Some(Value::from(sess)))]) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -971,6 +1008,7 @@ async fn api_login(
                 .into_response();
         }
         state.swap_bili(probe);
+        return Json(json!({"ok":true,"logged_in":true,"uname":uname,"vip":vip})).into_response();
     } else {
         if let Err(e) = state.store.update(&[("sessdata", None)]) {
             return (
@@ -990,7 +1028,7 @@ async fn api_login(
             }
         }
     }
-    let login = check_login(&state).await;
+    let login = check_login(state).await;
     let mut obj = json!({"ok": true});
     if let (Some(target), Some(extra)) = (obj.as_object_mut(), login.as_object()) {
         for (k, v) in extra {

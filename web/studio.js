@@ -92,22 +92,25 @@ $('#shuffle').onclick=()=>{
 };
 
 // 下载参数使用后端默认值，本浏览器的显式选择优先。
-const formats=['mp3','flac','m4a','wav'];
+const formats=['auto','mp3','flac','m4a','wav'];
+const formatLabel=f=>f==='auto'?'最高音质':f?.toUpperCase();
+const videoOptions=$$('[data-video]');
+for(const box of videoOptions)box.onchange=()=>videoOptions.forEach(el=>el.checked=box.checked);
 function loadPrefs(server={}){
   const saved=read('preferences',{});
-  const p={format:'flac',artist:'',subdir:'artist',auto_guess:true,save_cover:false,tag_mode:'auto',...server,...saved};
-  // 默认固定为最高音质 FLAC；只有用户在新界面主动选过并保存过格式才沿用其选择。
-  if(!saved.formatUser)p.format='flac';
+  const p={artist:'',subdir:'artist',auto_guess:true,save_cover:false,tag_mode:'auto',...server,...saved};
+  // 首次升级时重置旧版固定格式，之后仍记住用户主动指定的格式。
+  if(!formats.includes(saved.format)||!saved.formatUser||!saved.qualityVersion)p.format='auto';
   return p;
 }
 let prefs=loadPrefs();
 let user={},folder='',settingsFormat;
 function formatButtons(node,value){
-  node.innerHTML=formats.map(f=>`<button type="button" data-fmt="${f}" aria-pressed="${f===value}">${f.toUpperCase()}</button>`).join('');
+  node.innerHTML=formats.map(f=>`<button type="button" data-fmt="${f}" aria-pressed="${f===value}">${formatLabel(f)}</button>`).join('');
 }
 function showFormat(){
   formatButtons($('.formatbar [data-formats]'),prefs.format);
-  $('#selectedFormat').textContent=prefs.format.toUpperCase();
+  $('#selectedFormat').textContent=formatLabel(prefs.format);
 }
 function showFolder(path){
   if(!path)return;
@@ -134,14 +137,14 @@ $$('[data-formats]').forEach(el=>el.onclick=ev=>{
     formatButtons(el,fmt);
   }else{
     prefs.format=fmt;
-    write('preferences',{...read('preferences',{}),format:fmt,formatUser:true});
+    write('preferences',{...read('preferences',{}),format:fmt,formatUser:true,qualityVersion:1});
     showFormat();
   }
 });
 $$('[data-settings]').forEach(b=>{b.setAttribute('aria-label','下载设置');b.onclick=showSettings});
 $('#settingsForm').onsubmit=e=>{
   e.preventDefault();
-  prefs={format:settingsFormat,formatUser:true,artist:$('#artistInput').value.trim(),tag_mode:$('#tagMode').value,
+  prefs={format:settingsFormat,formatUser:true,qualityVersion:1,artist:$('#artistInput').value.trim(),tag_mode:$('#tagMode').value,
     subdir:$('#subdir').checked?'artist':'none',save_cover:$('#saveCover').checked,auto_guess:$('#autoGuess').checked};
   showFormat();
   $('#settings').close();
@@ -157,14 +160,73 @@ function paintLogin(data){
 }
 $('#btnLogin').onclick=()=>{
   const on=user.logged_in;
-  $('#loginStatus').textContent=on?'当前账号 · '+user.uname+(user.vip?' · 大会员':''):'在已登录 B 站的浏览器中，打开开发者工具，在 Cookie 列表中复制 SESSDATA 的值。';
+  $('#loginStatus').textContent=on?'当前账号 · '+user.uname+(user.vip?' · 大会员':''):'使用哔哩哔哩 App 扫码登录';
   $('#loginError').textContent='';
   $('#logout').hidden=!on;
   $('#loginSubmit').textContent=on?'切换账号':'登录';
+  $('#manualLogin').open=false;
+  $('#loginSubmit').hidden=true;
+  $('#qrBox').hidden=false;
   $('#login').showModal();
+  startQr();
 };
-$('#login').onclose=()=>{$('#cookie').value=''};
+let qrRequest,qrTimer;
+function stopQr(){
+  clearTimeout(qrTimer);
+  qrRequest?.abort();
+  qrRequest=null;
+  $('#qrCanvas').hidden=true;
+}
+function paintQr(rows){
+  const canvas=$('#qrCanvas'),ctx=canvas.getContext('2d');
+  const cell=6;
+  canvas.width=canvas.height=(rows.length+8)*cell;
+  ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#100f17';
+  rows.forEach((line,y)=>[...line].forEach((bit,x)=>{
+    if(bit==='1')ctx.fillRect((x+4)*cell,(y+4)*cell,cell,cell);
+  }));
+  canvas.hidden=false;
+}
+async function startQr(){
+  stopQr();
+  const hint=$('#qrHint'),req=qrRequest=new AbortController();
+  $('#loginError').textContent='';
+  hint.textContent='正在获取二维码…';
+  const send=body=>api('login/qr',body,req.signal);
+  const fail=e=>{if(!req.signal.aborted){stopQr();hint.textContent=e.message}};
+  try{
+    const {rows,session}=await send({action:'generate'});
+    if(req.signal.aborted)return;
+    paintQr(rows);
+    hint.textContent=user.logged_in?'扫码切换账号':'等待扫码';
+    async function pollQr(){
+      try{
+        const result=await send({action:'poll',session});
+        if(req.signal.aborted)return;
+        if(result.logged_in){
+          paintLogin(result);$('#login').close();toast('已登录 · '+result.uname);return;
+        }
+        if(result.status==='expired'){stopQr();hint.textContent='二维码已过期，请刷新';return}
+        if(result.status==='scanned')hint.textContent='已扫码，请在手机上确认登录';
+        qrTimer=setTimeout(pollQr,2000);
+      }catch(e){fail(e)}
+    }
+    qrTimer=setTimeout(pollQr,2000);
+  }catch(e){fail(e)}
+}
+$('#refreshQr').onclick=startQr;
+$('#manualLogin').ontoggle=()=>{
+  if(!$('#login').open)return;
+  const manual=$('#manualLogin').open;
+  $('#cookie').required=manual;
+  $('#loginSubmit').hidden=!manual;
+  $('#qrBox').hidden=manual;
+  if(manual)stopQr();else if(!qrRequest)startQr();
+};
+$('#login').onclose=()=>{stopQr();$('#cookie').value=''};
 async function changeLogin(sessdata){
+  stopQr();
   const buttons=$$('#login button:not([data-close])');
   buttons.forEach(b=>b.disabled=true);
   try{
@@ -393,7 +455,7 @@ function render(){
         ${it.duration?`<span class="dur">${esc(it.duration)}</span>`:''}
         ${parts>1?`<span class="parts">${parts} P</span>`:''}
         <button class="check" data-action="select" title="${label}" aria-label="${label}" aria-pressed="${!!checked}">${checked>1?checked:checked?icon('check'):''}</button>
-        <button class="pv" data-action="preview" title="试听" aria-label="试听">${icon('play')}</button>
+        <button class="pv" data-action="preview" title="视频预览" aria-label="视频预览">${icon('play')}</button>
       </div>
       <div class="info-line">
         <button class="info" data-action="select" title="${esc(it.title)}" aria-pressed="${!!checked}"><strong>${esc(it.title)}</strong><small>${esc(subline||it.bvid)}</small></button>
@@ -490,8 +552,9 @@ async function submitItems(rows){
   submitting=true;
   syncSelected();
   try{
-    const r=await api('download',{...prefs,items:rows});
-    toast(`已加入下载队列 · ${r.ids.length} 首 · ${prefs.format.toUpperCase()}`);
+    const save_video=videoOptions[0].checked;
+    await api('download',{...prefs,items:rows,save_video});
+    toast(`已加入队列 · ${rows.length} 首 · ${formatLabel(prefs.format)}${save_video?' + 视频 MP4':''}`);
     syncIfOffline();
     return true;
   }catch(e){toast(e.message);return false}
@@ -508,12 +571,60 @@ $('#btnDl').onclick=async()=>{
 
 // 试听和已下载文件共用一个播放器。
 let playback=null, playSerial=0;
+const picture=$('#picture'),screenBox=$('#screen');
+function resetPicture(){
+  picture.pause();
+  picture.removeAttribute('src');
+  picture.load();
+  picture.hidden=audio.hidden=screenBox.hidden=true;
+  $('#pArt').disabled=true;
+}
+function syncPicture(force=false){
+  if(picture.hidden||screenBox.hidden||!picture.readyState)return;
+  if(picture.seeking&&!force)return;
+  const drift=picture.currentTime-audio.currentTime;
+  if(force||Math.abs(drift)>.3)picture.currentTime=audio.currentTime;
+  picture.playbackRate=Math.abs(drift)<.04?1:Math.max(.9,Math.min(1.1,1-drift*.5));
+}
+function playPicture(){
+  if(picture.hidden||screenBox.hidden||audio.paused)return;
+  syncPicture();
+  picture.play().catch(e=>{if(e.name!=='AbortError'&&!picture.hidden)pictureFailed()});
+}
+function pictureFailed(){
+  if(picture.hidden)return;
+  resetPicture();
+  toast('视频画面暂不可用，继续播放音频');
+}
+function showPicture(show){
+  screenBox.hidden=!show;
+  if(!show){
+    picture.pause();
+    if(document.fullscreenElement===screenBox)document.exitFullscreen();
+  }else playPicture();
+}
+$('#pArt').onclick=()=>showPicture(screenBox.hidden);
+$('#hideVideo').onclick=()=>showPicture(false);
+$('#expandVideo').onclick=async()=>{
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else await screenBox.requestFullscreen();
+  }catch{toast('当前浏览器不支持全屏')}
+};
+document.addEventListener('fullscreenchange',()=>$('#expandVideo').textContent=document.fullscreenElement?'退出全屏':'全屏');
+picture.onclick=audio.onclick=togglePlay;
+picture.onerror=pictureFailed;
+picture.onloadedmetadata=()=>syncPicture(true);
+audio.addEventListener('playing',playPicture);
+for(const name of ['pause','waiting','seeking','ended'])audio.addEventListener(name,()=>picture.pause());
+audio.addEventListener('seeked',()=>{syncPicture(true);playPicture()});
+audio.addEventListener('timeupdate',()=>syncPicture());
 function markPlayer(){
   $$('.card .pv').forEach(b=>{
     const on=b.closest('.card').dataset.bvid===playback?.bvid;
     b.classList.toggle('on',on);
     b.innerHTML=on&&playback.loading?spin:icon(on&&!audio.paused?'pause':'play');
-    b.title=on&&!audio.paused?'暂停':'试听';
+    b.title=on&&!audio.paused?'暂停':'视频预览';
     b.setAttribute('aria-label',b.title);
   });
   $('#pToggle').innerHTML=icon(audio.paused?'play':'pause');
@@ -534,6 +645,7 @@ async function playItem(item,local=false){
   if(playback?.key===key&&!playback.loading)return togglePlay();
   const serial=++playSerial;
   audio.pause();
+  resetPicture();
   audio.removeAttribute('src');audio.load();
   playback={key,bvid:local?null:item.bvid,loading:true};
   $('#player').hidden=true;
@@ -548,6 +660,16 @@ async function playItem(item,local=false){
     $('#pMeta').textContent=[data.artist||data.author,data.quality].filter(Boolean).join(' · ');
     $('#pArt').innerHTML=art(local?cover(data):img(data.pic));
     $('#player').hidden=false;
+    if(data.video_src||local&&item.format==='mp4'){
+      $('#pArt').disabled=false;
+      screenBox.hidden=false;
+      if(local)audio.hidden=false;
+      else{
+        picture.hidden=false;
+        picture.muted=true;
+        picture.src=data.video_src;
+      }
+    }
     audio.src=data.src;
     displayTime();
     togglePlay();
@@ -556,6 +678,7 @@ async function playItem(item,local=false){
   }finally{markPlayer()}
 }
 $('#pClose').onclick=()=>{
+  resetPicture();
   playSerial++;playback=null;audio.pause();audio.removeAttribute('src');audio.load();
   $('#player').hidden=true;markPlayer();
 };
@@ -571,7 +694,7 @@ $('#pBar').oninput=e=>{
 };
 audio.ontimeupdate=audio.ondurationchange=displayTime;
 audio.onpause=audio.onplay=audio.onended=markPlayer;
-audio.onerror=()=>{if(audio.getAttribute('src'))toast('音轨加载失败，请重新试听')};
+audio.onerror=()=>{if(audio.getAttribute('src')){picture.pause();toast('浏览器无法播放此文件，请检查来源或格式')}};
 new ResizeObserver(()=>document.documentElement.style.setProperty('--dockheight',$('#dock').offsetHeight+'px')).observe($('#dock'));
 
 // 快照和阶段变化更新列表，连续进度只修改对应行，保留按钮焦点和滚动位置。
@@ -599,7 +722,7 @@ function hasPercent(t){
 function taskLabel(t){
   if(t.stage==='done')return t.note?.includes('已在库里')?'已存在':'已完成';
   if(!hasPercent(t))return t.status;
-  return (t.stage==='download'?'下载 ':'转码 ')+Math.floor(t.percent)+'%';
+  return (t.stage==='download'?'下载 ':t.format==='mp4'?'合并 ':'处理 ')+Math.floor(t.percent)+'%';
 }
 function meter(t){
   if(!['download','convert'].includes(t.stage))return '';
@@ -615,10 +738,11 @@ function group(t){
 function cover(t){return t.has_cover?'/api/cover?id='+encodeURIComponent(t.id)+'&v='+t.size:''}
 function taskRow(t){
   const kind=group(t),ok=kind==='done',failed=kind==='failed';
-  const desc=[t.artist||t.author,t.format?.toUpperCase(),t.duration&&fmtSec(t.duration),t.size&&fmtSize(t.size)].filter(Boolean).join(' · ');
+  const video=t.format==='mp4';
+  const desc=[t.artist||t.author,video?'视频 MP4':formatLabel(t.format),t.quality&&('源 '+t.quality),t.duration&&fmtSec(t.duration),t.size&&fmtSize(t.size)].filter(Boolean).join(' · ');
   const actions=ok?
     `<a class="ico" title="下载到本机" aria-label="下载到本机" download href="/api/file?id=${encodeURIComponent(t.id)}">${icon('download')}</a>`+
-      action('edit','编辑歌曲信息','edit')+action('copy','复制文件路径','copy')
+      (video?'':action('edit','编辑歌曲信息','edit'))+action('copy','复制文件路径','copy')
     :failed?'<button class="quiet" data-action="retry">重试</button><button class="quiet" data-action="delete">删除</button>':t.stage==='cancelling'?'':'<button class="quiet" data-action="cancel">取消</button>';
   return `<div class="task ${kind}" data-id="${esc(t.id)}">
     <div class="album">${art(cover(t))}${ok?'<button title="播放文件" aria-label="播放文件" data-action="play">'+icon('play')+'</button>':''}</div>
@@ -639,7 +763,8 @@ function renderTasks(){
   const recent=tasks.slice(0,3);
   $('#recent').innerHTML=recent.length?recent.map(taskRow).join(''):
     `<div class="blank">${icon('tray')}<span>还没有下载记录</span><button class="quiet" data-action="open">${icon('folder')}打开下载目录</button></div>`;
-  $('#btnAuto').disabled=!tasks.some(t=>t.stage==='done')||renaming;
+  $('#btnAuto').disabled=!tasks.some(t=>t.stage==='done'&&t.format!=='mp4')||renaming;
+  $('#clearFailed').hidden=!tasks.some(t=>group(t)==='failed');
   $('#btnClear').disabled=!tasks.some(t=>group(t)!=='active');
   const tabs=[['all','全部'],['active','进行中'],['done','已完成'],['failed','失败与取消']];
   $('#filters').innerHTML=tabs.map(([value,label])=>{
@@ -778,6 +903,16 @@ async function taskClick(e){
   finally{btn.disabled=false}
 }
 $('#recent').onclick=$('#tasksBody').onclick=taskClick;
+$('#clearFailed').onclick=async()=>{
+  const btn=$('#clearFailed');
+  btn.disabled=true;
+  try{
+    const {removed}=await api('clear-failed',{});
+    if(filter==='failed'){filter='all';renderTasks()}
+    await syncIfOffline();
+    toast('已清除 '+removed+' 条失败和取消记录');
+  }catch(e){toast(e.message)}finally{btn.disabled=false}
+};
 $('#btnClear').onclick=()=>confirmAction('清空已结束的任务？','已完成、失败和取消的记录将被删除。音频文件及正在进行的任务会保留。','清空记录',async()=>{
   try{await api('clear',{});filter='all';renderTasks();await syncIfOffline();toast('记录已清空')}catch(e){toast(e.message)}
 });

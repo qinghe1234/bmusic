@@ -84,11 +84,15 @@ async fn embedded_ui_loads_without_an_external_static_directory() {
 }
 
 async fn seed(state: &AppState, url: &str, rate: u64) {
+    seed_media(state, url, rate, json!([])).await;
+}
+
+async fn seed_media(state: &AppState, url: &str, rate: u64, video: Value) {
     let view = json!({"bvid":"BV1bx411c7ux","aid":10,"cid":20,"videos":1,"title":"测试样本","pic":"",
         "owner":{"name":"测试用户","mid":1,"face":""},
         "stat":{"aid":10,"view":0,"danmaku":0,"reply":0,"coin":0,"share":0,"like":0},
         "pages":[{"cid":20,"page":1,"part":"测试样本","duration":5}]});
-    let dash = json!({"video":[],"duration":5,"audio":[{"id":rate,"baseUrl":url,"backupUrl":null,
+    let dash = json!({"video":video,"duration":5,"audio":[{"id":rate,"baseUrl":url,"backupUrl":null,
         "bandwidth":rate,"mimeType":"audio/mp4","codecs":"mp4a.40.2"}]});
     state
         .bili()
@@ -430,6 +434,148 @@ async fn sqlite_failure_rejects_batch_without_launching_jobs() {
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn clear_failed_preserves_done_active_and_sqlite() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = fixture(tmp.path());
+    let _permit = state.sem.acquire().await.unwrap();
+    let mut req = request("auto");
+    req["items"] = json!(vec![req["items"][0].clone(); 4]);
+    let (ids, _) = tasks::enqueue_download(&state, serde_json::from_value(req).unwrap()).unwrap();
+    for (id, stage) in ids.iter().zip(["done", "queue", "error", "cancelled"]) {
+        state
+            .tasks
+            .lock()
+            .unwrap()
+            .change(id, |t| t.stage = stage.into());
+    }
+    let base = server(router(state.clone())).await;
+    let http = Client::builder().no_proxy().build().unwrap();
+    let result = post_json(&http, format!("{base}/api/clear-failed"), json!({})).await;
+    assert_eq!(result["removed"], 2);
+    let queue = state.tasks.lock().unwrap();
+    assert!(queue.contains_key(&ids[0]) && queue.contains_key(&ids[1]) && queue.len() == 2);
+    let db = rusqlite::Connection::open(tmp.path().join("tasks.sqlite3")).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM tasks WHERE stage IN ('done','queue')",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM tasks", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn auto_audio_and_optional_video_use_independent_files_and_streams() {
+    let Ok(ff) = convert::ffmpeg_bin() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let state = fixture(tmp.path());
+    let make = |src: &str, codec: &str, name: &str| {
+        let path = tmp.path().join(name);
+        assert!(
+            std::process::Command::new(&ff)
+                .args([
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    src,
+                    "-t",
+                    "5",
+                    "-c",
+                    codec
+                ])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::read(path).unwrap()
+    };
+    let image = make("testsrc2=size=160x90:rate=10", "mpeg4", "video.mp4");
+    let audio = make("anullsrc=r=44100:cl=stereo", "aac", "audio.m4a");
+    let src = server(
+        Router::new()
+            .route(
+                "/sound",
+                get(move || {
+                    let data = audio.clone();
+                    async move { data }
+                }),
+            )
+            .route(
+                "/image",
+                get(move || {
+                    let data = image.clone();
+                    async move { data }
+                }),
+            ),
+    )
+    .await;
+    seed_media(&state,&format!("{src}/sound"),192000,json!([{"id":80,"baseUrl":format!("{src}/image"),"bandwidth":900000,"mimeType":"video/mp4","codecs":"mp4v","height":90}])).await;
+    let base = server(router(state.clone())).await;
+    let http = Client::builder().no_proxy().build().unwrap();
+    let preview = http
+        .get(format!("{base}/api/preview?bvid=BV1bx411c7ux"))
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert!(!preview.to_string().contains("/image"));
+    let picture = http
+        .get(format!("{base}{}", preview["video_src"].as_str().unwrap()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(picture.headers()[header::CONTENT_TYPE], "video/mp4");
+    assert!(picture.bytes().await.unwrap().len() > 1024);
+    let mut req = request("auto");
+    req.as_object_mut().unwrap().remove("format");
+    req["save_video"] = json!(true);
+    let result = post_json(&http, format!("{base}/api/download"), req).await;
+    let ids = result["ids"].as_array().unwrap();
+    assert_eq!(ids.len(), 2);
+    let audio = finish(&http, &base, ids[0].as_str().unwrap()).await;
+    let video = finish(&http, &base, ids[1].as_str().unwrap()).await;
+    assert_eq!(audio["format"], "m4a");
+    assert_eq!(audio["lossless"], false);
+    assert_eq!(video["format"], "mp4");
+    let path = Path::new(video["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), state.out_dir.join("视频"));
+    assert_eq!(video["duration"], 5);
+    let check = std::process::Command::new(&ff)
+        .args(["-nostdin", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args([
+            "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-f", "null", "-",
+        ])
+        .status()
+        .unwrap();
+    assert!(check.success());
+    let range = http
+        .get(format!("{base}/api/file?id={}", ids[1].as_str().unwrap()))
+        .header("Range", "bytes=0-31")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(range.status(), 206);
+    assert_eq!(range.headers()[header::CONTENT_TYPE], "video/mp4");
+    assert_eq!(range.bytes().await.unwrap().len(), 32);
 }
 
 #[tokio::test]

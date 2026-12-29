@@ -73,8 +73,8 @@ enum Command {
     Download {
         #[arg(required = true)]
         targets: Vec<String>,
-        /// 输出格式：mp3 / m4a / flac / wav / aac / opus
-        #[arg(short, long, default_value = "flac")]
+        /// 输出格式：auto 选择账号可用的最高音质，或 mp3 / m4a / flac / wav / aac / opus
+        #[arg(short, long, default_value = "auto")]
         format: String,
         /// 保存目录（默认取 BMUSIC_OUT 或 ~/Music/bilibili）
         #[arg(short, long, env = "BMUSIC_OUT")]

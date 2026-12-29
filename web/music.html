@@ -40,6 +40,7 @@
       <div class="formatbar">
         <span>下载格式</span>
         <div data-formats role="group" aria-label="下载格式"></div>
+        <label class="video-option" title="音频照常保存，另存完整 MP4 到下载目录下的「视频」文件夹"><input type="checkbox" data-video>同时下载视频</label>
         <span class="divider"></span>
         <button data-settings><i data-icon="sliders"></i>更多设置</button>
       </div>
@@ -75,7 +76,9 @@
       </div>
     </div>
     <button class="path" id="folder"><i data-icon="folder"></i><span id="outdir"></span><i data-icon="arrow"></i></button>
-    <div class="filter" id="filters" role="group" aria-label="任务状态"></div>
+    <div class="task-filters"><div class="filter" id="filters" role="group" aria-label="任务状态"></div>
+      <button id="clearFailed" class="quiet" hidden><i data-icon="trash"></i>清除失败和取消记录</button>
+    </div>
     <div id="tasksBody"></div>
   </section>
 </main>
@@ -83,19 +86,24 @@
   <div id="selection" class="wrap" hidden>
     <button id="countPicked" title="查看已选"><i data-icon="stack"></i><span id="selectionText"></span><i data-icon="up"></i></button>
     <button id="btnUnsel" class="quiet">取消选择</button>
+    <label class="video-option"><input type="checkbox" data-video>同时下载视频</label>
     <button class="quiet" data-settings><span id="selectedFormat"></span><i data-icon="sliders"></i></button>
     <button id="btnDl" class="primary"><i data-icon="download"></i>开始下载</button>
   </div>
   <section id="player" hidden aria-label="播放器">
     <div class="wrap player-inner">
-      <div id="pArt"></div>
+      <button id="pArt" title="显示或收起视频" aria-label="显示或收起视频" disabled></button>
       <div class="info"><strong id="pTitle"></strong><small id="pMeta"></small></div>
       <button class="playback" aria-label="播放或暂停" id="pToggle"><i data-icon="play"></i></button>
       <div class="timeline"><span id="pTime">0:00</span><input id="pBar" type="range" min="0" max="1000" step="1" value="0" aria-label="播放进度"><span id="pDuration">0:00</span></div>
       <button class="ico" id="pMute" title="静音" aria-label="静音"><i data-icon="volume"></i></button>
       <button class="ico" id="pClose" title="关闭播放器" aria-label="关闭播放器"><i data-icon="close"></i></button>
     </div>
-    <audio id="paudio" preload="none"></audio>
+    <div id="screen" hidden>
+      <video id="paudio" playsinline preload="none" hidden></video>
+      <video id="picture" playsinline muted preload="none" hidden></video>
+      <div class="video-tools"><button id="expandVideo" aria-label="切换全屏">全屏</button><button id="hideVideo" aria-label="收起视频">收起</button></div>
+    </div>
   </section>
 </div>
 <div id="meta" class="notice" role="status" hidden></div>
@@ -105,6 +113,7 @@
   <form id="settingsForm">
     <div class="formbody">
       <div><span class="fieldname">音频格式</span><div data-formats role="group" aria-label="默认音频格式"></div></div>
+      <p class="muted">最高音质会优先保存当前账号可用的无损音轨，其次按码率选择。AAC 等音轨保留原编码。视频另存到下载目录下的「视频」文件夹。</p>
       <div class="duo">
         <label>艺术家<input id="artistInput" placeholder="自动识别" maxlength="100"></label>
         <label>音质标记<select id="tagMode"><option value="auto">自动 _SQ / _HQ</option><option value="sq">始终 _SQ</option><option value="hq">始终 _HQ</option><option value="off">不加标记</option></select></label>
@@ -122,7 +131,12 @@
   <form id="loginForm">
     <div class="formbody">
       <p id="loginStatus"></p>
-      <label>SESSDATA<input required type="password" id="cookie" autocomplete="off" placeholder="粘贴 SESSDATA 值"></label>
+      <div id="qrBox">
+        <canvas id="qrCanvas" role="img" aria-label="B 站登录二维码" hidden></canvas>
+        <span id="qrHint" role="status"></span>
+        <button id="refreshQr" class="quiet" type="button">刷新二维码</button>
+      </div>
+      <details id="manualLogin"><summary>使用 SESSDATA 登录</summary><label>SESSDATA<input type="password" id="cookie" autocomplete="off" placeholder="粘贴 SESSDATA 值"></label></details>
       <p>仅在可信的私人服务上使用。账号和登录状态将由这台服务器的所有访问者共享。</p>
       <div id="loginError" class="error" role="alert"></div>
     </div>

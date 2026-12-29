@@ -47,6 +47,8 @@ pub async fn serve(address: SocketAddr) -> Result<()> {
         .with_context(|| format!("无法监听 {address}"))?;
     let state = AppState::new_with_out(None)?.start_web(&config::task_db_path())?;
     let stop = state.shutdown.clone();
+    #[cfg(unix)]
+    start_gateway_listener(state.clone()).await?;
     let app = router(state);
     println!("bmusic Rust Web  http://{}/", socket.local_addr()?);
     axum::serve(socket, app)
@@ -55,6 +57,39 @@ pub async fn serve(address: SocketAddr) -> Result<()> {
             stop.cancel();
         })
         .await?;
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn start_gateway_listener(state: Arc<AppState>) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = match std::env::var("BMUSIC_GATEWAY_SOCKET") {
+        Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p.trim()),
+        _ => return Ok(()),
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("无法创建网关套接字目录 {}", dir.display()))?;
+    }
+    if path.exists() {
+        std::fs::remove_file(&path)
+            .with_context(|| format!("无法清理旧网关套接字 {}", path.display()))?;
+    }
+    let listener = tokio::net::UnixListener::bind(&path)
+        .with_context(|| format!("无法监听 fnOS 网关套接字 {}", path.display()))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))
+        .with_context(|| format!("无法设置网关套接字权限 {}", path.display()))?;
+    let base = router(state);
+    let app = Router::new()
+        .route("/app/bmusic/", get(index_gateway))
+        .nest("/app/bmusic", base.clone())
+        .fallback_service(base);
+    println!("fnOS 网关套接字  {}", path.display());
+    tokio::spawn(async move {
+        if let Err(err) = axum::serve(listener, app).await {
+            eprintln!("fnOS 网关监听异常: {err}");
+        }
+    });
     Ok(())
 }
 
@@ -92,6 +127,8 @@ fn router(state: Arc<AppState>) -> Router {
         .route("/api/guess", get(api_guess))
         .route("/api/cover", get(api_cover))
         .route("/api/config", get(api_config))
+        .route("/api/fs", get(api_fs))
+        .route("/api/outdir", post(api_outdir))
         .route("/api/login", post(api_login))
         .route("/api/login/qr", post(qr_login::handle))
         .layer(axum::Extension(qr_login::sessions()))
@@ -122,13 +159,26 @@ async fn same_origin(req: axum::extract::Request, next: axum::middleware::Next) 
                     .and_then(|s| s.split_once("://"))
                     .is_some_and(|(proto, host)| {
                         matches!(proto, "https" | "http")
-                            && headers.get(header::HOST).is_some_and(|h| h == host)
+                            && headers
+                                .get(header::HOST)
+                                .and_then(|h| h.to_str().ok())
+                                .is_some_and(|h| authority_host(h) == authority_host(host))
                     })
             }))
     {
         return err(StatusCode::FORBIDDEN, "不允许跨站请求");
     }
     next.run(req).await
+}
+
+/// 比较主机名时忽略端口。fnOS 统一网关用 nginx `Host $host` 转发，
+/// 会去掉浏览器 Origin 里的 5666 等端口；浏览器页面与请求仍是同源。
+fn authority_host(authority: &str) -> &str {
+    if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(rest)
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    }
 }
 
 async fn not_found() -> Response {
@@ -170,16 +220,28 @@ async fn asset(axum::extract::Path(file): axum::extract::Path<String>) -> Respon
 }
 
 async fn index() -> impl IntoResponse {
+    index_with(MUSIC_HTML.to_owned())
+}
+
+async fn index_gateway() -> impl IntoResponse {
+    index_with(
+        MUSIC_HTML
+            .replace("href=\"assets/", "href=\"/app/bmusic/assets/")
+            .replace("src=\"assets/", "src=\"/app/bmusic/assets/"),
+    )
+}
+
+fn index_with(html: String) -> impl IntoResponse {
     (
         [
             (header::CACHE_CONTROL, "no-store"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'self'; form-action 'self'",
             ),
         ],
-        Html(MUSIC_HTML),
+        Html(html),
     )
 }
 
@@ -603,7 +665,8 @@ async fn api_file(
         return err(StatusCode::NOT_FOUND, "任务不存在");
     };
     let path = std::path::PathBuf::from(&task.path);
-    if task.stage != "done" || path.is_symlink() || !tasks::inside(&state.out_dir, &path) {
+    if task.stage != "done" || path.is_symlink() || !tasks::is_allowed_existing_path(&state, &path)
+    {
         return err(StatusCode::NOT_FOUND, "文件不存在");
     }
     let Ok(file) = tokio::fs::File::open(&path).await else {
@@ -649,12 +712,15 @@ async fn api_download(
         }
     };
     match tasks::enqueue_download(&state, req) {
-        Ok((ids, naming)) => Json(json!({
-            "ok": true, "ids": ids,
-            "out_dir": state.out_dir.to_string_lossy(),
-            "naming": naming,
-        }))
-        .into_response(),
+        Ok((ids, naming)) => {
+            let out_dir = state.out_dir();
+            Json(json!({
+                "ok": true, "ids": ids,
+                "out_dir": out_dir.to_string_lossy(),
+                "naming": naming,
+            }))
+            .into_response()
+        }
         Err(e) => err(StatusCode::BAD_REQUEST, e),
     }
 }
@@ -794,11 +860,12 @@ async fn api_reveal(
 }
 
 async fn api_open_dir(State(state): State<Arc<AppState>>) -> Response {
-    let _ = tokio::fs::create_dir_all(&state.out_dir).await;
-    let ok = open_in_file_manager(&state.out_dir, false);
+    let out_dir = state.out_dir();
+    let _ = tokio::fs::create_dir_all(&out_dir).await;
+    let ok = open_in_file_manager(&out_dir, false);
     Json(json!({
         "ok": ok,
-        "path": state.out_dir.to_string_lossy(),
+        "path": out_dir.to_string_lossy(),
         "hint": if ok { "" } else { HEADLESS_HINT_DIR },
     }))
     .into_response()
@@ -919,7 +986,9 @@ async fn api_cover(
     let Some(task) = task else {
         return err(StatusCode::NOT_FOUND, "文件不存在");
     };
-    if task.stage != "done" || !tasks::inside(&state.out_dir, std::path::Path::new(&task.path)) {
+    if task.stage != "done"
+        || !tasks::is_allowed_existing_path(&state, std::path::Path::new(&task.path))
+    {
         return err(StatusCode::NOT_FOUND, "文件不存在");
     }
     match convert::extract_cover(std::path::Path::new(&task.path)).await {
@@ -942,11 +1011,15 @@ async fn api_cover(
 async fn api_config(State(state): State<Arc<AppState>>) -> Json<Value> {
     let naming = tasks::Naming::load(&state.store);
     let login = check_login(&state).await;
+    let out_dir = state.out_dir();
+    let out_text = out_dir.to_string_lossy();
     let mut obj = json!({
-        "out_dir": state.out_dir.to_string_lossy(),
+        "out_dir": out_text,
+        "out_dir_host": tasks::host_path(&state.store, &out_text),
+        "out_roots": tasks::out_roots_json(),
         "workers": state.workers,
         "format": "auto",
-        "video_dir": state.out_dir.join("视频"),
+        "video_dir": out_dir.join("视频"),
         "naming": naming,
     });
     if let (Some(target), Some(extra)) = (obj.as_object_mut(), login.as_object()) {
@@ -955,6 +1028,30 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Json<Value> {
         }
     }
     Json(obj)
+}
+
+async fn api_fs(
+    State(state): State<Arc<AppState>>,
+    AxumQuery(q): AxumQuery<HashMap<String, String>>,
+) -> Response {
+    match tasks::list_out_dirs(&state, qparam(&q, "path")) {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+async fn api_outdir(
+    State(state): State<Arc<AppState>>,
+    payload: Result<Json<Value>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = payload else {
+        return err(StatusCode::BAD_REQUEST, "JSON 参数无效");
+    };
+    let create = body.get("create").and_then(Value::as_bool).unwrap_or(false);
+    match tasks::set_out_dir(&state, &body_str(&body, "path"), create) {
+        Ok(value) => Json(value).into_response(),
+        Err(e) => err(StatusCode::BAD_REQUEST, e),
+    }
 }
 
 #[path = "qr_login.rs"]

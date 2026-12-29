@@ -1,0 +1,22 @@
+{
+    "data-share": {
+        "shares": [
+            {
+                "name": "bmusic/music",
+                "permission": {
+                    "rw": [
+                        "bmusic"
+                    ]
+                }
+            },
+            {
+                "name": "bmusic",
+                "permission": {
+                    "rw": [
+                        "bmusic"
+                    ]
+                }
+            }
+        ]
+    }
+}

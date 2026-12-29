@@ -55,6 +55,19 @@ bmusic/
 
 ---
 
+## 📦 fnOS 原生应用（飞牛 NAS）
+
+提供 fnOS 应用中心可安装的 `.fpk` 包，**原生运行、无需 Docker**，并支持在应用内修改下载目录：
+
+- 下载安装包：[`bmusic.fpk`（v2.1.1-fnos）](https://github.com/qinghe1234/bmusic/releases/download/v2.1.1-fnos/bmusic.fpk)
+- 源码与打包说明：[`fnos/README.md`](fnos/README.md)
+- 平台：fnOS x86_64；默认端口 `8772`；使用 fnOS 自带的 FFmpeg
+- 支持通过 fnOS 统一网关以 iframe 窗口内嵌打开，在线试听与视频预览已适配 `/app/bmusic` 前缀
+
+> 安装或升级前请先备份 `/vol3/@appdata/bmusic/config.json`；fnOS 卸载应用时可能清空应用数据目录。
+
+---
+
 ## 🚀 用 Docker 跑（推荐）
 
 ### 离线发布包

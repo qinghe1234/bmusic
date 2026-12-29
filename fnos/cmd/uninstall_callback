@@ -1,0 +1,8 @@
+#!/bin/bash
+set -uo pipefail
+. "$(dirname "$0")/common.sh"
+
+log_msg "uninstall_callback: begin"
+stop_app
+log_msg "uninstall_callback: done"
+exit 0

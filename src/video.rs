@@ -30,10 +30,11 @@ pub(super) async fn download(
         .map(|h| format!("{h}p"))
         .unwrap_or_else(|| format!("画质 {}", video.id));
     let quality = format!("{} · {}", definition, audio.quality());
-    let dir = state.out_dir.join("视频");
+    let out_dir = state.out_dir();
+    let dir = out_dir.join("视频");
     tokio::fs::create_dir_all(&dir).await?;
     ensure!(
-        !dir.is_symlink() && inside(&state.out_dir, &dir),
+        !dir.is_symlink() && inside(&out_dir, &dir),
         "视频目录超出下载目录"
     );
     let base = format!(

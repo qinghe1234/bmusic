@@ -1,0 +1,11 @@
+[
+    {
+        "stepTitle": "升级 bmusic",
+        "items": [
+            {
+                "type": "tips",
+                "helpText": "升级原生版会保留现有音乐文件、SQLite 任务库、缓存、下载目录与登录配置。"
+            }
+        ]
+    }
+]

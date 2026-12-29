@@ -1,6 +1,8 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
 const $$ = selector => [...document.querySelectorAll(selector)];
+const BASE = location.pathname.indexOf('/app/bmusic')===0 ? '/app/bmusic' : '';
+const mediaUrl = u => u && u.startsWith('/api/') ? BASE + u : u;
 const shapes = {
   compass:'<circle cx="12" cy="12" r="9"/><path d="m16.1 7.9-2.5 5.7-5.7 2.5 2.5-5.7z"/>',
   heart:'<path d="M20 5.7a5.4 5.4 0 0 0-7.6 0l-.4.4-.4-.4a5.4 5.4 0 0 0-7.6 7.7l8 7.3 8-7.3a5.4 5.4 0 0 0 0-7.7Z"/>',
@@ -42,7 +44,7 @@ function action(id,label,key,extra='',filled=false){
   return `<button class="ico ${extra}" data-action="${id}" title="${esc(label)}" aria-label="${esc(label)}">${icon(key,filled)}</button>`;
 }
 const spin='<i class="spin" aria-hidden="true"></i>';
-const img = (url,small=true)=> url ? '/api/img?'+(small?'w=480&':'')+'url='+encodeURIComponent(url) : '';
+const img = (url,small=true)=> url ? BASE+'/api/img?'+(small?'w=480&':'')+'url='+encodeURIComponent(url) : '';
 const art = url=>icon('note')+(url?`<img loading="lazy" src="${esc(url)}" alt="">`:'');
 document.addEventListener('error',ev=>{if(ev.target instanceof HTMLImageElement)ev.target.hidden=true},true);
 function read(key,fallback){
@@ -52,7 +54,7 @@ function write(key,value){
   try{localStorage.setItem('bmusic.'+key,JSON.stringify(value));return true}catch{toast('浏览器不允许保存本地数据');return false}
 }
 async function api(path,body,signal){
-  const r=await fetch('/api/'+path,{signal,...(body===undefined?{}:{
+  const r=await fetch(BASE+'/api/'+path,{signal,...(body===undefined?{}:{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
   })});
   const data=await r.json().catch(()=>({error:'服务返回了无效数据'}));
@@ -104,7 +106,7 @@ function loadPrefs(server={}){
   return p;
 }
 let prefs=loadPrefs();
-let user={},folder='',settingsFormat;
+let user={},folder='',outDirServer='',dirCurrent='',settingsFormat;
 function formatButtons(node,value){
   node.innerHTML=formats.map(f=>`<button type="button" data-fmt="${f}" aria-pressed="${f===value}">${formatLabel(f)}</button>`).join('');
 }
@@ -117,7 +119,7 @@ function showFolder(path){
   folder=path;
   $('#outdir').textContent=path;
   $('#settingsFolder span').textContent=path;
-  $('#btnOpenDir').title='打开下载目录 · '+path;
+  $('#btnOpenDir').title='设置下载目录 · '+path;
 }
 function showSettings(){
   settingsFormat=prefs.format;
@@ -258,17 +260,89 @@ async function copyText(value){
 }
 async function openFolder(){
   try{
-    const r=await fetch('/api/open-dir',{method:'POST'}).then(r=>r.json());
+    const r=await fetch(BASE+'/api/open-dir',{method:'POST'}).then(r=>r.json());
     if(!r.ok)confirmAction('下载目录',r.hint||'请在服务器上查看此目录。','复制路径',()=>copyText(folder),folder);
   }catch{toast('无法打开下载目录')}
 }
 $('#btnOpenDir').onclick=$('#folder').onclick=$('#settingsFolder').onclick=openFolder;
 
+function dirMessage(message){
+  const el=$('#dirError');
+  el.textContent=message||'';
+  el.hidden=!message;
+}
+function renderDirRoots(roots){
+  const box=$('#dirRoots');
+  box.innerHTML=(roots||[]).map(r=>`<button type="button" data-root="${esc(r.path)}">${esc(r.name)}</button>`).join('');
+  box.hidden=!box.innerHTML;
+}
+async function browseDir(path){
+  dirMessage('');
+  let r;
+  try{
+    const res=await fetch(BASE+'/api/fs'+(path?'?path='+encodeURIComponent(path):''));
+    r=await res.json().catch(()=>({error:'服务返回了无效数据'}));
+    if(!res.ok||r.error)throw new Error(r.error||'无法读取目录');
+  }catch(e){dirMessage(e.message||'无法读取目录');return}
+  renderDirRoots(r.roots);
+  if(!r.path){
+    dirCurrent='';
+    $('#dirNow').textContent='选择存储位置';
+    $('#dirPath').value='';
+    $('#dirUp').disabled=true;
+    $('#dirList').innerHTML='<p class="muted">请选择一个存储位置，或输入绝对路径后点“前往”。</p>';
+    return;
+  }
+  dirCurrent=r.path;
+  $('#dirNow').textContent=r.path;
+  $('#dirPath').value=r.path;
+  $('#dirUp').disabled=!r.parent;
+  $('#dirUp').dataset.parent=r.parent||'';
+  const dirs=r.dirs||[];
+  $('#dirList').innerHTML=dirs.length?dirs.map(d=>`<button type="button" data-dir="${esc(d.path)}">${icon('folder')}<span>${esc(d.name)}</span></button>`).join(''):'<p class="muted">这里没有子文件夹，可以直接使用此目录。</p>';
+}
+async function openDirPicker(){
+  dirMessage('');
+  const dialog=$('#dirDialog');
+  if(!dialog.open)dialog.showModal();
+  $('#dirNewName').value='';
+  const start=outDirServer||dirCurrent;
+  await browseDir(start);
+}
+$('#dirRoots').onclick=e=>{const b=e.target.closest('[data-root]');if(b)browseDir(b.dataset.root)};
+$('#dirList').onclick=e=>{const b=e.target.closest('[data-dir]');if(b)browseDir(b.dataset.dir)};
+$('#dirUp').onclick=e=>{const parent=e.currentTarget.dataset.parent;if(parent)browseDir(parent)};
+$('#dirGo').onclick=()=>{const p=$('#dirPath').value.trim();if(!p){dirMessage('请输入目录路径');return}browseDir(p)};
+$('#dirPath').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();$('#dirGo').click()}};
+async function saveOutDir(path,create=false){
+  dirMessage('');
+  try{
+    const r=await api('outdir',{path,create});
+    outDirServer=r.out_dir;
+    showFolder(r.out_dir_host||r.out_dir);
+    $('#dirDialog').close();
+    toast('下载目录已更新');
+    return r;
+  }catch(e){dirMessage(e.message||'保存下载目录失败');return null}
+}
+$('#dirUse').onclick=async()=>{
+  if(!dirCurrent){dirMessage('请先选择一个目录');return}
+  await saveOutDir(dirCurrent);
+};
+$('#dirNew').onclick=async()=>{
+  const name=$('#dirNewName').value.trim();
+  if(!dirCurrent){dirMessage('请先进入一个目录');return}
+  if(!name||name==='.'||name==='..'||name.includes('/')||name.includes('\\')){dirMessage('请输入文件夹名称（不能包含 /）');return}
+  await saveOutDir(dirCurrent.replace(/\/+$/,'')+'/'+name,true);
+};
+$('#btnOpenDir').onclick=$('#folder').onclick=$('#settingsFolder').onclick=openDirPicker;
+
 // 首屏加载不等待外部登录验证。
 showFormat();
 api('config').then(c=>{
   paintLogin(c);
-  if(!folder)showFolder(c.out_dir);
+  outDirServer=c.out_dir||'';
+  showFolder(c.out_dir_host||c.out_dir);
   prefs=loadPrefs({...c.naming,...(formats.includes(c.format)?{format:c.format}:{})});
   showFormat();
 }).catch(()=>toast('未能加载服务设置'));
@@ -651,7 +725,7 @@ async function playItem(item,local=false){
   $('#player').hidden=true;
   markPlayer();
   try{
-    const data=local?{...item,src:'/api/file?id='+encodeURIComponent(item.id)}:
+    const data=local?{...item,src:BASE+'/api/file?id='+encodeURIComponent(item.id)}:
       await api('preview?'+new URLSearchParams({bvid:item.bvid,part:item.part||1}));
     if(serial!==playSerial)return;
     playback.loading=false;
@@ -667,10 +741,10 @@ async function playItem(item,local=false){
       else{
         picture.hidden=false;
         picture.muted=true;
-        picture.src=data.video_src;
+        picture.src=mediaUrl(data.video_src);
       }
     }
-    audio.src=data.src;
+    audio.src=mediaUrl(data.src);
     displayTime();
     togglePlay();
   }catch(e){
@@ -735,13 +809,13 @@ function group(t){
   if(t.stage==='error'||t.stage==='cancelled')return 'failed';
   return 'active';
 }
-function cover(t){return t.has_cover?'/api/cover?id='+encodeURIComponent(t.id)+'&v='+t.size:''}
+function cover(t){return t.has_cover?BASE+'/api/cover?id='+encodeURIComponent(t.id)+'&v='+t.size:''}
 function taskRow(t){
   const kind=group(t),ok=kind==='done',failed=kind==='failed';
   const video=t.format==='mp4';
   const desc=[t.artist||t.author,video?'视频 MP4':formatLabel(t.format),t.quality&&('源 '+t.quality),t.duration&&fmtSec(t.duration),t.size&&fmtSize(t.size)].filter(Boolean).join(' · ');
   const actions=ok?
-    `<a class="ico" title="下载到本机" aria-label="下载到本机" download href="/api/file?id=${encodeURIComponent(t.id)}">${icon('download')}</a>`+
+    `<a class="ico" title="下载到本机" aria-label="下载到本机" download href="${BASE}/api/file?id=${encodeURIComponent(t.id)}">${icon('download')}</a>`+
       (video?'':action('edit','编辑歌曲信息','edit'))+action('copy','复制文件路径','copy')
     :failed?'<button class="quiet" data-action="retry">重试</button><button class="quiet" data-action="delete">删除</button>':t.stage==='cancelling'?'':'<button class="quiet" data-action="cancel">取消</button>';
   return `<div class="task ${kind}" data-id="${esc(t.id)}">
@@ -780,6 +854,7 @@ $('#filters').onclick=e=>{
 };
 function snapshot(data){
   if(data.storage_error)toast(data.storage_error);
+  if(data.out_dir)outDirServer=data.out_dir;
   showFolder(data.out_dir_host||data.out_dir);
   tasks=data.items;
   samples.clear();
@@ -862,7 +937,7 @@ function reconnect(){
 function connect(){
   if(feed||paused)return;
   if(!window.EventSource)return reconnect();
-  const stream=feed=new EventSource('/api/tasks/events');
+  const stream=feed=new EventSource(BASE+'/api/tasks/events');
   connectTimer=setTimeout(reconnect,8000);
   stream.onerror=()=>{if(feed===stream)reconnect()};
   function listen(name,handle){

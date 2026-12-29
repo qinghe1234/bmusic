@@ -31,7 +31,7 @@ fn test_state(root: &Path) -> AppState {
     AppState {
         bili: RwLock::new(Arc::new(Bili::with_cookie("").unwrap())),
         media: Media::new(root.join("cache"), 1024 * 1024).unwrap(),
-        out_dir: root.join("out"),
+        out_dir: std::sync::RwLock::new(root.join("out")),
         store: config::Store::new(root.join("test.json")),
         tasks: Mutex::new(Default::default()),
         sem: Arc::new(Semaphore::new(1)),
@@ -53,7 +53,7 @@ async fn embedded_ui_loads_without_an_external_static_directory() {
         .unwrap();
     assert!(csp.contains("script-src 'self'"));
     let html = home.text().await.unwrap();
-    assert!(html.contains("/assets/studio.js") && html.contains("/assets/studio.css"));
+    assert!(html.contains("assets/studio.js") && html.contains("assets/studio.css"));
     for (file, mime) in [
         ("studio.js", "text/javascript"),
         ("studio.css", "text/css"),
@@ -275,6 +275,22 @@ async fn queued_cancel_retry_and_origin() {
         .await
         .unwrap();
     assert_eq!(bad.status(), 403);
+    // fnOS 统一网关的 Host 会去掉端口（Host $host），Origin 仍带 :5666。
+    let gateway = client
+        .post(format!("{base}/api/clear"))
+        .header("Origin", "http://127.0.0.1:5666")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gateway.status(), 200);
+    let cross_site = client
+        .post(format!("{base}/api/clear"))
+        .header("Origin", "http://127.0.0.1:5666")
+        .header("Sec-Fetch-Site", "cross-site")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_site.status(), 403);
     let mut bad = request("mp3");
     bad["items"][0]["cover_url"] = json!("/etc/hosts");
     assert_eq!(
@@ -556,7 +572,7 @@ async fn auto_audio_and_optional_video_use_independent_files_and_streams() {
     assert_eq!(audio["lossless"], false);
     assert_eq!(video["format"], "mp4");
     let path = Path::new(video["path"].as_str().unwrap());
-    assert_eq!(path.parent().unwrap(), state.out_dir.join("视频"));
+    assert_eq!(path.parent().unwrap(), state.out_dir().join("视频"));
     assert_eq!(video["duration"], 5);
     let check = std::process::Command::new(&ff)
         .args(["-nostdin", "-loglevel", "error", "-i"])

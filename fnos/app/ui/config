@@ -1,0 +1,15 @@
+{
+    ".url": {
+        "bmusic.main": {
+            "title": "bmusic",
+            "desc": "B 站音乐搜索、试听与下载",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/bmusic",
+            "gatewaySocket": "app.sock",
+            "url": "/app/bmusic/",
+            "allUsers": true
+        }
+    }
+}

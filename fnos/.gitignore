@@ -1,0 +1,7 @@
+# 构建产物（由 CI / Release 或本地构建生成）
+/app/bmusic-probe
+/bmusic.fpk
+
+# 本地下载的打包工具
+/tools/fnpack
+.DS_Store

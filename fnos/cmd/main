@@ -1,0 +1,23 @@
+#!/bin/bash
+set -uo pipefail
+. "$(dirname "$0")/common.sh"
+
+case "${1:-}" in
+start)
+    start_app
+    exit 0
+    ;;
+stop)
+    stop_app
+    exit 0
+    ;;
+status)
+    if running_pid >/dev/null; then
+        exit 0
+    fi
+    exit 3
+    ;;
+*)
+    exit 1
+    ;;
+esac

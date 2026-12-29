@@ -5,20 +5,20 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101014">
 <title>bmusic · 发现音乐</title>
-<link rel="icon" href="/assets/mark.svg">
-<link rel="stylesheet" href="/assets/studio.css">
-<script defer src="/assets/studio.js"></script>
+<link rel="icon" href="assets/mark.svg">
+<link rel="stylesheet" href="assets/studio.css">
+<script defer src="assets/studio.js"></script>
 </head>
 <body>
 <header><div class="wrap bar">
-  <a class="brand" href="#home" aria-label="bmusic 首页"><img src="/assets/mark.svg" width="36" height="36" alt="">bmusic</a>
+  <a class="brand" href="#home" aria-label="bmusic 首页"><img src="assets/mark.svg" width="36" height="36" alt="">bmusic</a>
   <nav aria-label="主导航">
     <a href="#home" id="tab-home" class="active"><i data-icon="compass"></i>发现音乐</a>
     <a href="#likes" id="tab-likes"><i data-icon="heart"></i>我的收藏</a>
     <a href="#jobs" id="tab-jobs"><i data-icon="tray"></i>下载管理<b id="running" hidden></b></a>
   </nav>
   <div class="account">
-    <button id="btnOpenDir" class="ico" aria-label="打开下载目录" title="打开下载目录"><i data-icon="folder"></i></button>
+    <button id="btnOpenDir" class="ico" aria-label="设置下载目录" title="设置下载目录"><i data-icon="folder"></i></button>
     <button class="ico" data-settings aria-label="下载设置" title="下载设置"><i data-icon="settings"></i></button>
     <span class="divider"></span>
     <button id="btnLogin" title="B 站账号"><span class="avatar"><i data-icon="user"></i></span><span id="uname">登录</span><i data-icon="down"></i></button>
@@ -125,6 +125,20 @@
     </div>
     <div class="foot"><button type="button" class="ghost" data-close>取消</button><button class="primary">保存设置</button></div>
   </form>
+</dialog>
+
+<dialog id="dirDialog">
+  <div class="dialog-head"><h2>下载保存目录</h2><button class="ico" data-close aria-label="关闭"><i data-icon="close"></i></button></div>
+  <div class="formbody">
+    <p class="muted">选择音乐保存到 NAS 的位置。新任务会使用此目录，已完成或正在进行中的任务保持原路径。</p>
+    <div id="dirRoots" class="dirroots" hidden></div>
+    <div class="dirbar"><button type="button" id="dirUp" class="ghost"><i data-icon="back"></i>上一级</button><span id="dirNow"></span></div>
+    <div id="dirList" class="dirlist"></div>
+    <div class="dirrow"><input id="dirPath" placeholder="/vol1/1000/音乐" autocomplete="off" spellcheck="false" aria-label="目录路径"><button type="button" id="dirGo" class="ghost">前往</button></div>
+    <div class="dirrow"><input id="dirNewName" placeholder="新文件夹名称" maxlength="120" autocomplete="off" aria-label="新文件夹名称"><button type="button" id="dirNew" class="ghost">新建并使用</button></div>
+    <div id="dirError" class="error" role="alert"></div>
+  </div>
+  <div class="foot"><button type="button" class="ghost" data-close>取消</button><button type="button" class="primary" id="dirUse">使用此目录</button></div>
 </dialog>
 
 <dialog id="login"><div class="dialog-head"><h2>B 站账号</h2><button class="ico" data-close aria-label="关闭"><i data-icon="close"></i></button></div>

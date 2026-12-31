@@ -42,13 +42,18 @@ fn err(status: StatusCode, message: impl ToString) -> Response {
 }
 
 pub async fn serve(address: SocketAddr) -> Result<()> {
+    let state = AppState::new_with_out(None)?.start_web(&config::task_db_path())?;
+    #[cfg(unix)]
+    if let Some(path) = gateway_socket_path() {
+        return serve_gateway(state, path).await;
+    }
+    if !address.ip().is_loopback() {
+        eprintln!("警告：独立模式监听 {address}，请确保前面有带认证的反向代理保护");
+    }
     let socket = TcpListener::bind(address)
         .await
         .with_context(|| format!("无法监听 {address}"))?;
-    let state = AppState::new_with_out(None)?.start_web(&config::task_db_path())?;
     let stop = state.shutdown.clone();
-    #[cfg(unix)]
-    start_gateway_listener(state.clone()).await?;
     let app = router(state);
     println!("bmusic Rust Web  http://{}/", socket.local_addr()?);
     axum::serve(socket, app)
@@ -61,36 +66,79 @@ pub async fn serve(address: SocketAddr) -> Result<()> {
 }
 
 #[cfg(unix)]
-async fn start_gateway_listener(state: Arc<AppState>) -> Result<()> {
+fn gateway_socket_path() -> Option<std::path::PathBuf> {
+    std::env::var("BMUSIC_GATEWAY_SOCKET")
+        .ok()
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+#[cfg(unix)]
+async fn serve_gateway(state: Arc<AppState>, path: std::path::PathBuf) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let path = match std::env::var("BMUSIC_GATEWAY_SOCKET") {
-        Ok(p) if !p.trim().is_empty() => std::path::PathBuf::from(p.trim()),
-        _ => return Ok(()),
-    };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("无法创建网关套接字目录 {}", dir.display()))?;
     }
-    if path.exists() {
+    if path.symlink_metadata().is_ok() {
         std::fs::remove_file(&path)
             .with_context(|| format!("无法清理旧网关套接字 {}", path.display()))?;
     }
     let listener = tokio::net::UnixListener::bind(&path)
         .with_context(|| format!("无法监听 fnOS 网关套接字 {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o666))
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("无法设置网关套接字权限 {}", path.display()))?;
-    let base = router(state);
+    let base = router(state.clone());
     let app = Router::new()
         .route("/app/bmusic/", get(index_gateway))
         .nest("/app/bmusic", base.clone())
-        .fallback_service(base);
-    println!("fnOS 网关套接字  {}", path.display());
-    tokio::spawn(async move {
-        if let Err(err) = axum::serve(listener, app).await {
-            eprintln!("fnOS 网关监听异常: {err}");
-        }
-    });
+        .fallback_service(base)
+        .layer(axum::middleware::from_fn(require_gateway_admin));
+    println!("fnOS 网关套接字（仅统一网关访问） {}", path.display());
+    let stop = state.shutdown.clone();
+    let result = axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown().await;
+            stop.cancel();
+        })
+        .await;
+    let _ = std::fs::remove_file(&path);
+    result.context("fnOS 网关监听异常")?;
     Ok(())
+}
+
+/// fnOS 统一网关会在转发前写入登录用户信息。只信任网关注入的
+/// X-Trim-Userid / X-Trim-Isadmin，并要求管理员；健康检查豁免。
+async fn require_gateway_admin(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = req.uri().path();
+    if matches!(
+        path,
+        "/healthz" | "/healthz/" | "/app/bmusic/healthz" | "/app/bmusic/healthz/"
+    ) {
+        return next.run(req).await;
+    }
+    let headers = req.headers();
+    let uid = headers
+        .get("x-trim-userid")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .unwrap_or("");
+    if uid.is_empty() || !uid.bytes().all(|b| b.is_ascii_digit()) {
+        return err(StatusCode::UNAUTHORIZED, "需要飞牛账号登录");
+    }
+    let is_admin = headers
+        .get("x-trim-isadmin")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"))
+        .unwrap_or(false);
+    if !is_admin {
+        return err(StatusCode::FORBIDDEN, "仅管理员可以使用此应用");
+    }
+    next.run(req).await
 }
 
 async fn shutdown() {
@@ -150,7 +198,7 @@ async fn same_origin(req: axum::extract::Request, next: axum::middleware::Next) 
     let headers = req.headers();
     if headers
         .get("sec-fetch-site")
-        .is_some_and(|s| s == "cross-site")
+        .is_some_and(|s| !matches!(s.to_str(), Ok("same-origin" | "none")))
         || (req.method() == axum::http::Method::POST
             && headers.get(header::ORIGIN).is_some_and(|origin| {
                 !origin
@@ -665,7 +713,7 @@ async fn api_file(
         return err(StatusCode::NOT_FOUND, "任务不存在");
     };
     let path = std::path::PathBuf::from(&task.path);
-    if task.stage != "done" || path.is_symlink() || !tasks::is_allowed_existing_path(&state, &path)
+    if task.stage != "done" || path.is_symlink() || !tasks::is_allowed_existing_file(&state, &path)
     {
         return err(StatusCode::NOT_FOUND, "文件不存在");
     }
@@ -846,6 +894,8 @@ async fn api_reveal(
         .and_then(|map| map.get(&id).cloned());
     if let Some(task) = task
         && !task.path.is_empty()
+        && !std::path::Path::new(&task.path).is_symlink()
+        && tasks::is_allowed_existing_file(&state, std::path::Path::new(&task.path))
         && tokio::fs::try_exists(&task.path).await.unwrap_or(false)
     {
         let ok = open_in_file_manager(std::path::Path::new(&task.path), true);
@@ -861,7 +911,13 @@ async fn api_reveal(
 
 async fn api_open_dir(State(state): State<Arc<AppState>>) -> Response {
     let out_dir = state.out_dir();
+    if !tasks::is_allowed_existing_path(&state, &out_dir) {
+        return err(StatusCode::FORBIDDEN, "下载目录超出允许的范围");
+    }
     let _ = tokio::fs::create_dir_all(&out_dir).await;
+    if !tasks::is_allowed_existing_path(&state, &out_dir) {
+        return err(StatusCode::FORBIDDEN, "下载目录超出允许的范围");
+    }
     let ok = open_in_file_manager(&out_dir, false);
     Json(json!({
         "ok": ok,
@@ -920,7 +976,11 @@ async fn api_lookup(
             } else {
                 task.author.clone()
             };
-            if !task.path.is_empty() && std::path::Path::new(&task.path).exists() {
+            if !task.path.is_empty()
+                && !std::path::Path::new(&task.path).is_symlink()
+                && tasks::is_allowed_existing_file(&state, std::path::Path::new(&task.path))
+                && std::path::Path::new(&task.path).exists()
+            {
                 let real = convert::probe_duration(std::path::Path::new(&task.path)).await;
                 if real > 0.0 {
                     dur = real.round() as u64;
@@ -986,8 +1046,10 @@ async fn api_cover(
     let Some(task) = task else {
         return err(StatusCode::NOT_FOUND, "文件不存在");
     };
+    let cover_path = std::path::Path::new(&task.path);
     if task.stage != "done"
-        || !tasks::is_allowed_existing_path(&state, std::path::Path::new(&task.path))
+        || cover_path.is_symlink()
+        || !tasks::is_allowed_existing_file(&state, cover_path)
     {
         return err(StatusCode::NOT_FOUND, "文件不存在");
     }
@@ -1016,7 +1078,7 @@ async fn api_config(State(state): State<Arc<AppState>>) -> Json<Value> {
     let mut obj = json!({
         "out_dir": out_text,
         "out_dir_host": tasks::host_path(&state.store, &out_text),
-        "out_roots": tasks::out_roots_json(),
+        "out_roots": tasks::out_roots_json(&state),
         "workers": state.workers,
         "format": "auto",
         "video_dir": out_dir.join("视频"),

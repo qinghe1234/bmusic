@@ -9,8 +9,8 @@
 - 应用名：`bmusic`
 - 平台：`x86`
 - 最低系统：`1.2.1200`
-- 大小：`9061970` 字节（约 8.7 MB）
-- SHA-256：`ad8aad2b512b9519562b8883509b0c924dbed63c3fba9e0324631a3a7d135c2f`
+- 大小：`9061932` 字节（约 8.7 MB）
+- SHA-256：`4712d56fb20549149145afbac3db3997bf997743a6d8df74011e5a0142a2811b`
 - 签名：已使用 `developer.crt` 签名，包内含 `META-INF/signature.json`、`META-INF/developer.crt`、`META-INF/checksums.json`
 - 签名证书主体：`CN=fnOS Development: dev_ab99b8d0f2 (9308985430), O=fnOS, OU=P1`
 - 签发者：`fnOS App Center CA`

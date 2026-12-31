@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     io::Write as _,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -433,10 +434,24 @@ pub async fn extract_cover(path: &Path) -> Option<Vec<u8>> {
 }
 
 pub async fn write_cover_file(cover: &[u8], directory: &Path) -> Result<PathBuf> {
-    tokio::fs::create_dir_all(directory).await?;
+    let meta = tokio::fs::symlink_metadata(directory)
+        .await
+        .context("封面目录不存在")?;
+    ensure!(
+        meta.file_type().is_dir() && !meta.file_type().is_symlink(),
+        "封面目录不能是符号链接"
+    );
     let path = directory.join("cover.jpg");
+    if let Ok(existing) = tokio::fs::symlink_metadata(&path).await {
+        ensure!(
+            existing.file_type().is_file() && !existing.file_type().is_symlink(),
+            "封面文件不能是符号链接"
+        );
+    }
     let mut tmp = tempfile::NamedTempFile::new_in(directory)?;
     tmp.write_all(cover)?;
+    tmp.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o644))?;
     tmp.persist(&path)?;
     Ok(path)
 }
@@ -608,5 +623,19 @@ mod tests {
         assert_eq!(probe_bitrate(missing).await, 0);
         assert!(read_meta(missing).await.is_empty());
         assert!(!has_cover(missing).await);
+    }
+
+    #[tokio::test]
+    async fn cover_file_gets_shared_read_permission_and_rejects_symlink_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_cover_file(b"jpeg-bytes", dir.path()).await.unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        let target = tempfile::tempdir().unwrap();
+        let link = target.path().join("link");
+        std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+        assert!(write_cover_file(b"x", &link).await.is_err());
     }
 }

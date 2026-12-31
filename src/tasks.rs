@@ -134,7 +134,8 @@ impl AppState {
     /// `out_override` 用于命令行 `--out`；优先级高于 `BMUSIC_OUT`。
     pub fn new_with_out(out_override: Option<PathBuf>) -> Result<Self> {
         let store = Store::new(config::default_path());
-        let out_dir = match out_override.filter(|p| !p.as_os_str().is_empty()) {
+        let env_roots = env_allowed_roots();
+        let mut out_dir = match out_override.filter(|p| !p.as_os_str().is_empty()) {
             Some(p) => config::expand_tilde(&p.to_string_lossy()),
             None => match store
                 .get("out_dir")
@@ -148,6 +149,22 @@ impl AppState {
                 },
             },
         };
+        if !env_roots.is_empty() {
+            let current_ok = std::fs::canonicalize(&out_dir)
+                .ok()
+                .is_some_and(|real| env_roots.iter().any(|root| real.starts_with(root)));
+            if !current_ok {
+                if let Some(first) = env_roots.first() {
+                    out_dir = first.clone();
+                    let _ = store.update(&[(
+                        "out_dir",
+                        Some(Value::from(out_dir.to_string_lossy().into_owned())),
+                    )]);
+                }
+            } else if let Ok(real) = std::fs::canonicalize(&out_dir) {
+                out_dir = real;
+            }
+        }
         let workers = std::env::var("BMUSIC_WORKERS")
             .ok()
             .and_then(|v| v.trim().parse::<usize>().ok())
@@ -207,27 +224,54 @@ fn root_label(path: &Path) -> String {
         "/vol2" => "存储空间 2".into(),
         "/vol3" => "存储空间 3".into(),
         "/vol02" => "远程 / 外部存储".into(),
+        other if other.ends_with("/@appshare/bmusic/music") => "bmusic 音乐目录".into(),
+        other if other.ends_with("/@appshare/bmusic") => "bmusic 应用文件".into(),
         other => other.into(),
     }
 }
 
-/// 可选下载目录的根目录。本地部署未设置时为不受限的绝对目录；
-/// fnOS 包通过 BMUSIC_ALLOWED_OUT_ROOTS 限制在挂载的存储空间内。
-pub fn allowed_out_roots() -> Vec<PathBuf> {
-    let raw = std::env::var("BMUSIC_ALLOWED_OUT_ROOTS").unwrap_or_default();
-    let mut roots = Vec::new();
+fn append_env_roots(roots: &mut Vec<PathBuf>, raw: &str) {
     for part in raw.split([':', ';']) {
-        if let Ok(p) = normalize_out_path(part)
-            && !roots.contains(&p)
-        {
-            roots.push(p);
+        if let Ok(p) = normalize_out_path(part) {
+            let p = std::fs::canonicalize(&p).unwrap_or(p);
+            if !roots.contains(&p) {
+                roots.push(p);
+            }
+        }
+    }
+}
+
+/// 解析可写入根目录：
+/// - 独立部署：BMUSIC_ALLOWED_OUT_ROOTS；
+/// - fnOS：用户在「应用设置 → 可访问文件」授权的目录来自
+///   TRIM_DATA_ACCESSIBLE_PATHS，应用声明的共享目录来自 TRIM_DATA_SHARE_PATHS。
+///
+/// 三类变量都只由进程环境/应用包提供，普通业务请求无法修改。
+fn env_allowed_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for key in [
+        "BMUSIC_ALLOWED_OUT_ROOTS",
+        "TRIM_DATA_ACCESSIBLE_PATHS",
+        "TRIM_DATA_SHARE_PATHS",
+    ] {
+        if let Ok(raw) = std::env::var(key) {
+            append_env_roots(&mut roots, &raw);
         }
     }
     roots
 }
 
-pub fn out_roots_json() -> Vec<Value> {
-    allowed_out_roots()
+pub fn allowed_out_roots(state: &AppState) -> Vec<PathBuf> {
+    let roots = env_allowed_roots();
+    if !roots.is_empty() {
+        return roots;
+    }
+    let current = state.out_dir();
+    vec![std::fs::canonicalize(&current).unwrap_or(current)]
+}
+
+pub fn out_roots_json(state: &AppState) -> Vec<Value> {
+    allowed_out_roots(state)
         .iter()
         .map(|r| json!({"path": r.to_string_lossy(), "name": root_label(r)}))
         .collect()
@@ -256,8 +300,24 @@ pub fn normalize_out_path(raw: &str) -> std::result::Result<PathBuf, String> {
     Ok(out)
 }
 
+fn canonical_roots(roots: &[PathBuf]) -> Vec<PathBuf> {
+    roots
+        .iter()
+        .map(|root| std::fs::canonicalize(root).unwrap_or_else(|_| root.clone()))
+        .collect()
+}
+
 fn path_in_roots(roots: &[PathBuf], path: &Path) -> bool {
-    roots.is_empty() || roots.iter().any(|root| path.starts_with(root))
+    let roots = canonical_roots(roots);
+    !roots.is_empty() && roots.iter().any(|root| path.starts_with(root))
+}
+
+/// 只对已存在路径做真实路径校验，符号链接一旦指向根目录之外即拒绝。
+fn existing_path_in_roots(roots: &[PathBuf], path: &Path) -> bool {
+    let Ok(real) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    path_in_roots(roots, &real)
 }
 
 fn roots_hint(roots: &[PathBuf]) -> String {
@@ -268,34 +328,30 @@ fn roots_hint(roots: &[PathBuf]) -> String {
         .join("、")
 }
 
-/// 列出目录浏览器中的一个目录；空路径返回可选根目录。
+/// 列出目录浏览器中的一个目录；空路径返回允许的根目录。
 pub fn list_out_dirs(state: &AppState, raw: &str) -> std::result::Result<Value, String> {
-    let _ = state;
-    let roots = allowed_out_roots();
+    let roots = allowed_out_roots(state);
     if raw.trim().is_empty() {
         return Ok(json!({
             "path": "",
             "parent": Value::Null,
-            "roots": out_roots_json(),
+            "roots": out_roots_json(state),
             "dirs": [],
         }));
     }
     let path = normalize_out_path(raw)?;
-    if !path_in_roots(&roots, &path) {
-        return Err(format!(
-            "只能选择这些存储目录内的文件夹：{}",
-            roots_hint(&roots)
-        ));
-    }
     let canon = std::fs::canonicalize(&path).map_err(|_| "目录不存在或无法访问".to_string())?;
     if !canon.is_dir() {
         return Err("不是文件夹".into());
     }
-    if !path_in_roots(&roots, &canon) {
-        return Err("目录超出允许的存储范围".into());
+    if !existing_path_in_roots(&roots, &canon) {
+        return Err(format!(
+            "只能选择这些目录及其子目录：{}",
+            roots_hint(&roots)
+        ));
     }
     let mut dirs: Vec<(String, String)> = Vec::new();
-    if let Ok(reader) = std::fs::read_dir(&path) {
+    if let Ok(reader) = std::fs::read_dir(&canon) {
         for entry in reader.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
@@ -308,15 +364,13 @@ pub fn list_out_dirs(state: &AppState, raw: &str) -> std::result::Result<Value, 
             if !meta.is_dir() {
                 continue;
             }
-            if !roots.is_empty() {
-                let Ok(real) = std::fs::canonicalize(&child) else {
-                    continue;
-                };
-                if !path_in_roots(&roots, &real) {
-                    continue;
-                }
+            let Ok(real) = std::fs::canonicalize(&child) else {
+                continue;
+            };
+            if !existing_path_in_roots(&roots, &real) {
+                continue;
             }
-            dirs.push((name, child.to_string_lossy().into_owned()));
+            dirs.push((name, real.to_string_lossy().into_owned()));
         }
     }
     dirs.sort_by_key(|a| a.0.to_lowercase());
@@ -324,19 +378,22 @@ pub fn list_out_dirs(state: &AppState, raw: &str) -> std::result::Result<Value, 
         .into_iter()
         .map(|(name, path)| json!({"name": name, "path": path}))
         .collect();
-    let parent = path.parent().and_then(|par| {
-        if par == Path::new("/") {
-            roots.is_empty().then(|| "/".to_owned())
-        } else if path_in_roots(&roots, par) {
-            Some(par.to_string_lossy().into_owned())
+    let parent = canon.parent().and_then(|par| {
+        if existing_path_in_roots(&roots, par) {
+            Some(
+                std::fs::canonicalize(par)
+                    .unwrap_or_else(|_| par.to_path_buf())
+                    .to_string_lossy()
+                    .into_owned(),
+            )
         } else {
             None
         }
     });
     Ok(json!({
-        "path": path.to_string_lossy(),
+        "path": canon.to_string_lossy(),
         "parent": parent,
-        "roots": out_roots_json(),
+        "roots": out_roots_json(state),
         "dirs": dirs,
     }))
 }
@@ -347,30 +404,19 @@ pub fn set_out_dir(
     raw: &str,
     create: bool,
 ) -> std::result::Result<Value, String> {
-    let roots = allowed_out_roots();
+    let roots = allowed_out_roots(state);
     let path = normalize_out_path(raw)?;
-    if !path_in_roots(&roots, &path) {
-        return Err(format!(
-            "只能选择这些存储目录内的文件夹：{}",
-            roots_hint(&roots)
-        ));
+    let mut existing = path.as_path();
+    while !existing.exists() {
+        existing = existing
+            .parent()
+            .ok_or_else(|| "目录路径无效".to_string())?;
+    }
+    if !existing_path_in_roots(&roots, existing) {
+        return Err("只能选择应用允许的音乐目录及其子目录".into());
     }
     if create {
-        // root 容器新建目录默认属于 root。创建前找到最近的已存在父目录，
-        // 创建后让新目录继承它的属主，避免 fnOS 文件管理器无法删除/编辑。
-        let existed = path.is_dir();
-        let owner_base = if existed {
-            None
-        } else {
-            path.ancestors()
-                .skip(1)
-                .find(|parent| parent.is_dir())
-                .map(Path::to_path_buf)
-        };
         std::fs::create_dir_all(&path).map_err(|e| format!("无法创建目录：{e}"))?;
-        if let Some(base) = owner_base {
-            adopt_created_dir(&base, &path);
-        }
     } else if !path.is_dir() {
         return Err("目录不存在或不是文件夹".into());
     }
@@ -378,7 +424,7 @@ pub fn set_out_dir(
     if !canon.is_dir() {
         return Err("不是文件夹".into());
     }
-    if !path_in_roots(&roots, &canon) {
+    if !existing_path_in_roots(&roots, &canon) {
         return Err("目录超出允许的存储范围".into());
     }
     let probe = canon.join(format!(".bmusic-write-test-{}", new_id()));
@@ -406,67 +452,20 @@ pub fn set_out_dir(
     }))
 }
 
-/// 判断已有文件是否位于当前下载目录或允许的存储根目录内。
+/// 已存在的文件/目录必须经真实路径解析后仍位于允许的音乐根目录内。
 pub fn is_allowed_existing_path(state: &AppState, path: &Path) -> bool {
-    let roots = allowed_out_roots();
-    if roots.is_empty() {
-        inside(&state.out_dir(), path)
-    } else {
-        roots.iter().any(|root| inside(root, path))
-    }
+    let roots = allowed_out_roots(state);
+    existing_path_in_roots(&roots, path)
 }
 
-/// 在 fnOS root 容器中新建的文件/目录默认属于 root。
-/// 将这些新输出归到下载目录的属主，避免 fnOS 文件管理器无法删除/编辑。
-pub fn adopt_output_for(state: &AppState, path: &Path) {
-    if std::env::var("BMUSIC_ADOPT_OWNER").ok().as_deref() != Some("1") {
-        return;
-    }
-    let mut roots = allowed_out_roots();
-    let current = state.out_dir();
-    if !roots.iter().any(|r| r == &current) {
-        roots.push(current);
-    }
-    roots.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
-    if let Some(base) = roots.iter().find(|r| path.starts_with(r)) {
-        adopt_output(base, path);
-    }
-}
-
-#[cfg(unix)]
-fn adopt_output(base: &Path, path: &Path) {
-    use std::os::unix::fs::{MetadataExt, chown};
-    let Ok(meta) = std::fs::metadata(base) else {
-        return;
+/// 文件类接口只允许操作允许目录内真实存在的普通文件：
+/// 目录、符号链接以及真实路径落在根目录之外的路径一律拒绝。
+pub fn is_allowed_existing_file(state: &AppState, path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
     };
-    let (uid, gid) = (meta.uid(), meta.gid());
-    let _ = chown(path, Some(uid), Some(gid));
-    let base_abs = abs(base);
-    let mut dir = path.parent().map(Path::to_path_buf);
-    while let Some(current) = dir {
-        let current_abs = abs(&current);
-        if current_abs == base_abs || !current_abs.starts_with(&base_abs) {
-            break;
-        }
-        if let Ok(m) = std::fs::metadata(&current)
-            && m.uid() == 0
-        {
-            let _ = chown(&current, Some(uid), Some(gid));
-        }
-        dir = current.parent().map(Path::to_path_buf);
-    }
+    meta.file_type().is_file() && is_allowed_existing_path(state, path)
 }
-
-#[cfg(not(unix))]
-fn adopt_output(_base: &Path, _path: &Path) {}
-
-#[cfg(unix)]
-fn adopt_created_dir(base: &Path, path: &Path) {
-    adopt_output(base, path);
-}
-
-#[cfg(not(unix))]
-fn adopt_created_dir(_base: &Path, _path: &Path) {}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Task {
@@ -922,12 +921,6 @@ async fn run_task(state: Arc<AppState>, id: String) {
     };
     match result {
         Ok(outcome) => {
-            if !outcome.skipped {
-                adopt_output_for(&state, &outcome.path);
-                if !outcome.cover_file.is_empty() {
-                    adopt_output_for(&state, Path::new(&outcome.cover_file));
-                }
-            }
             update_task(&state, &id, |t| {
                 t.status = if outcome.skipped {
                     "已存在"
@@ -1205,8 +1198,7 @@ async fn download_into(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .context("无法生成文件名")?;
-    tokio::fs::create_dir_all(&dest_dir).await?;
-    ensure!(inside(&out_dir, &dest_dir), "输出目录超出音乐目录");
+    prepare_output_dir(&out_dir, &dest_dir).await?;
     let direct = dest_dir.join(&base);
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut hasher = DefaultHasher::new();
@@ -1428,6 +1420,46 @@ async fn download_into(
 pub fn inside(root: &Path, path: &Path) -> bool {
     matches!((root.canonicalize(),path.canonicalize()),(Ok(base),Ok(p)) if p.starts_with(&base))
 }
+
+/// 先逐级确认目标子目录位于 root 内且路径上没有符号链接，再创建缺失目录。
+/// 不能先 create_dir_all 再校验，否则符号链接可能借创建动作把目录带到根目录外。
+pub(super) async fn prepare_output_dir(root: &Path, dest: &Path) -> Result<()> {
+    if tokio::fs::symlink_metadata(root).await.is_err() {
+        tokio::fs::create_dir_all(root)
+            .await
+            .map_err(|e| anyhow::anyhow!("无法创建下载目录：{e}"))?;
+    }
+    let root_real = std::fs::canonicalize(root).context("下载目录不可用")?;
+    ensure!(root_real.is_dir(), "下载目录不是文件夹");
+    let rel = dest
+        .strip_prefix(root)
+        .or_else(|_| dest.strip_prefix(&root_real))
+        .map_err(|_| anyhow::anyhow!("输出目录超出音乐目录"))?;
+    let mut current = root_real.clone();
+    for component in rel.components() {
+        match component {
+            Component::CurDir => continue,
+            Component::Normal(name) => current.push(name),
+            _ => anyhow::bail!("输出目录超出音乐目录"),
+        }
+        match tokio::fs::symlink_metadata(&current).await {
+            Ok(meta) => {
+                ensure!(
+                    meta.file_type().is_dir() && !meta.file_type().is_symlink(),
+                    "输出目录不能经过符号链接"
+                );
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                tokio::fs::create_dir(&current)
+                    .await
+                    .map_err(|e| anyhow::anyhow!("无法创建目录：{e}"))?;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+    ensure!(inside(root, &current), "输出目录超出音乐目录");
+    Ok(())
+}
 fn strip_dup(name: &str) -> String {
     let path = Path::new(name);
     let stem = path
@@ -1488,7 +1520,7 @@ pub async fn apply_retag(
     if path.as_os_str().is_empty() || !tokio::fs::try_exists(&path).await.unwrap_or(false) {
         return Err("文件不存在".into());
     }
-    if !is_allowed_existing_path(state, &path) || path.is_symlink() {
+    if !is_allowed_existing_file(state, &path) || path.is_symlink() {
         return Err("文件不在音乐目录内".into());
     }
     if let Some(t) = task.as_mut() {
@@ -1575,12 +1607,9 @@ pub async fn apply_retag(
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_else(|| rel.clone());
-    tokio::fs::create_dir_all(&dest_dir)
+    prepare_output_dir(&out_dir, &dest_dir)
         .await
-        .map_err(|e| format!("无法创建目录：{e}"))?;
-    if !inside(&out_dir, &dest_dir) {
-        return Err("输出目录超出音乐目录".into());
-    }
+        .map_err(|e| format!("{e:#}"))?;
     convert::retag(&path, &meta, cover_bytes.as_deref())
         .await
         .map_err(|e| format!("改写标签失败：{e}"))?;
@@ -1624,10 +1653,6 @@ pub async fn apply_retag(
         }
     }
     let has_cover = convert::has_cover(&path).await;
-    adopt_output_for(state, &path);
-    if !cover_file.is_empty() {
-        adopt_output_for(state, Path::new(&cover_file));
-    }
     let file_name = path
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -1751,7 +1776,11 @@ pub async fn autorename(state: &AppState, ids: &[String], apply: bool, scan: boo
         if t.format == "mp4" {
             continue;
         }
-        if t.path.is_empty() || !tokio::fs::try_exists(&t.path).await.unwrap_or(false) {
+        if t.path.is_empty()
+            || Path::new(&t.path).is_symlink()
+            || !is_allowed_existing_file(state, Path::new(&t.path))
+            || !tokio::fs::try_exists(&t.path).await.unwrap_or(false)
+        {
             continue;
         }
         let dur = convert::probe_duration(Path::new(&t.path))
@@ -1818,6 +1847,9 @@ pub async fn autorename(state: &AppState, ids: &[String], apply: bool, scan: boo
         collect_audio_files(&out_dir, &mut files, 0).await;
         for fp in files {
             if known.contains(&abs(&fp)) {
+                continue;
+            }
+            if fp.is_symlink() || !is_allowed_existing_file(state, &fp) {
                 continue;
             }
             let Some(fn_name) = fp.file_name().map(|s| s.to_string_lossy().into_owned()) else {
@@ -1930,5 +1962,50 @@ pub async fn cli_download(
             let error = snapshot["error"].as_str().unwrap_or("下载失败").to_owned();
             return Err(error);
         }
+    }
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn output_dir_creation_refuses_symlink_escape() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("escape")).unwrap();
+        let dest = root.path().join("escape").join("nested");
+        let err = prepare_output_dir(root.path(), &dest).await.unwrap_err();
+        assert!(format!("{err:#}").contains("符号链接"));
+        assert!(!outside.path().join("nested").exists());
+    }
+
+    #[tokio::test]
+    async fn output_dir_creation_handles_nested_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("artist").join("album");
+        prepare_output_dir(root.path(), &dest).await.unwrap();
+        assert!(dest.is_dir());
+        assert!(inside(root.path(), &dest));
+    }
+
+    #[test]
+    fn env_roots_accept_authorized_colon_list_and_reject_invalid_paths() {
+        let base = tempfile::tempdir().unwrap();
+        let first = base.path().join("music");
+        let second = base.path().join("authorized");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let raw = format!(
+            "{}:{}:relative/dir:{}",
+            first.display(),
+            second.display(),
+            first.join("..").display()
+        );
+        let mut roots = Vec::new();
+        append_env_roots(&mut roots, &raw);
+        assert_eq!(roots.len(), 2);
+        assert!(roots.contains(&std::fs::canonicalize(&first).unwrap()));
+        assert!(roots.contains(&std::fs::canonicalize(&second).unwrap()));
     }
 }

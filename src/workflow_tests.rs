@@ -291,6 +291,14 @@ async fn queued_cancel_retry_and_origin() {
         .await
         .unwrap();
     assert_eq!(cross_site.status(), 403);
+    let same_site = client
+        .post(format!("{base}/api/clear"))
+        .header("Origin", "http://127.0.0.1:5666")
+        .header("Sec-Fetch-Site", "same-site")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(same_site.status(), 403);
     let mut bad = request("mp3");
     bad["items"][0]["cover_url"] = json!("/etc/hosts");
     assert_eq!(
@@ -324,6 +332,63 @@ async fn queued_cancel_retry_and_origin() {
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn gateway_requires_admin_and_only_exempts_exact_health_path() {
+    let app = Router::new()
+        .route("/healthz", get(health))
+        .route("/app/bmusic/healthz", get(health))
+        .route("/api/ping", get(|| async { "ok" }))
+        .fallback(not_found)
+        .layer(axum::middleware::from_fn(require_gateway_admin));
+    let base = server(app).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+    assert_eq!(
+        client
+            .get(format!("{base}/healthz"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .get(format!("{base}/app/bmusic/healthz"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    for path in ["/api/ping", "/api/not-healthz"] {
+        assert_eq!(
+            client
+                .get(format!("{base}{path}"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+    }
+    let not_admin = client
+        .get(format!("{base}/api/ping"))
+        .header("X-Trim-Userid", "1000")
+        .header("X-Trim-Isadmin", "false")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(not_admin.status(), 403);
+    let admin = client
+        .get(format!("{base}/api/ping"))
+        .header("X-Trim-Userid", "1000")
+        .header("X-Trim-Isadmin", "true")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(admin.status(), 200);
 }
 
 // 在单线程运行时退出时丢弃尚未调度的 future，模拟服务意外退出。

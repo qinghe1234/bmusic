@@ -1,6 +1,7 @@
 //! 每个视频任务只处理所选分 P，视频和音频分别下载后无重编码合并。
 use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::unix::fs::PermissionsExt;
 
 pub(super) async fn download(
     state: &AppState,
@@ -32,11 +33,7 @@ pub(super) async fn download(
     let quality = format!("{} · {}", definition, audio.quality());
     let out_dir = state.out_dir();
     let dir = out_dir.join("视频");
-    tokio::fs::create_dir_all(&dir).await?;
-    ensure!(
-        !dir.is_symlink() && inside(&out_dir, &dir),
-        "视频目录超出下载目录"
-    );
+    prepare_output_dir(&out_dir, &dir).await?;
     let base = format!(
         "{} [{}-P{}].mp4",
         naming::safe_filename(&title, 50),
@@ -98,6 +95,9 @@ pub(super) async fn download(
         .to_string_lossy()
         .into_owned();
     ensure!(!task.cancel.is_cancelled(), "已取消");
+    staged
+        .as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o644))?;
     staged.persist_noclobber(&dest)?;
     Ok(Outcome {
         duration: duration.round() as u64,

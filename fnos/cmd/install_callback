@@ -5,5 +5,5 @@ set -uo pipefail
 log_msg "install_callback: begin"
 write_env_file
 start_app
-log_msg "install_callback: installed and healthy on port ${PORT}"
+log_msg "install_callback: installed and healthy on gateway socket"
 exit 0

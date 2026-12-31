@@ -12,7 +12,7 @@ stop)
     exit 0
     ;;
 status)
-    if running_pid >/dev/null; then
+    if is_running; then
         exit 0
     fi
     exit 3

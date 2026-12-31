@@ -59,10 +59,11 @@ bmusic/
 
 提供 fnOS 应用中心可安装的 `.fpk` 包，**原生运行、无需 Docker**，并支持在应用内修改下载目录：
 
-- 下载安装包：[`bmusic.fpk`（v2.1.1-fnos）](https://github.com/qinghe1234/bmusic/releases/download/v2.1.1-fnos/bmusic.fpk)
-- 源码与打包说明：[`fnos/README.md`](fnos/README.md)
-- 平台：fnOS x86_64；默认端口 `8772`；使用 fnOS 自带的 FFmpeg
-- 支持通过 fnOS 统一网关以 iframe 窗口内嵌打开，在线试听与视频预览已适配 `/app/bmusic` 前缀
+- 源码与打包说明：[`fnos/README.md`](fnos/README.md)（当前版本 `2.1.6`）
+- 平台：fnOS x86_64；使用 fnOS 自带的 FFmpeg；仅通过 fnOS 统一网关以 iframe 窗口内嵌打开，不开放独立 TCP 端口
+- 2.1.5 起支持在应用内选择 fnOS「应用设置 → 可访问文件」中授权的目录
+- 2.1.6 修复异常退出、健康检查超时或 `app.pid` 丢失后残留 `bmusic-probe` 进程占用任务数据库（SQLite 锁）导致无法再次启用的问题
+- 安装包：可在 fnOS 应用中心安装，或按 [`fnos/README.md`](fnos/README.md) 自行签名构建；历史版本见 [`v2.1.1-fnos`](https://github.com/qinghe1234/bmusic/releases/tag/v2.1.1-fnos)
 
 > 安装或升级前请先备份 `/vol3/@appdata/bmusic/config.json`；fnOS 卸载应用时可能清空应用数据目录。
 

@@ -4,4 +4,9 @@
 
 # 本地下载的打包工具
 /tools/fnpack
+
+# 本地开发者证书与私钥（勿入库）
+/developer.key
+/developer.csr
+
 .DS_Store

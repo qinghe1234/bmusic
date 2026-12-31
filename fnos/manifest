@@ -1,5 +1,5 @@
 appname                    = bmusic
-version                    = 2.1.1
+version                    = 2.1.6
 display_name               = bmusic
 desc                       = B 站音乐搜索、试听与下载（Rust 原生版）。支持 Hi-Res 无损、FLAC/MP3 等格式与网页在线试听。
 platform                   = x86
@@ -11,9 +11,7 @@ distributor_url            = https://github.com/qinghe1234/bmusic
 os_min_version             = 1.2.1200
 desktop_uidir              = ui
 desktop_applaunchname      = bmusic.main
-service_port               = ${wizard_port}
-checkport                  = false
 ctl_stop                   = true
 disable_authorization_path = false
 install_type               =
-changelog                  = 2.1.1：修复通过 fnOS 统一网关内嵌窗口访问时，在线试听/视频预览地址未带 /app/bmusic 前缀导致无法播放的问题。
+changelog                  = 2.1.6：修复异常退出、健康检查超时或 app.pid 丢失后残留旧进程占用任务数据库（SQLite 锁）导致应用无法再次启用的问题。停止应用时按可执行文件名兜底清理同用户残留进程；启动前先回收残留进程、清理旧 pid/socket 再拉起新实例；健康检查失败时回收本次拉起的进程，不再留下孤儿；健康检查超时由 45 秒延长至 90 秒（可用 BMUSIC_HEALTH_TIMEOUT 调整）；status 同步识别未记录在 pid 文件的运行实例。

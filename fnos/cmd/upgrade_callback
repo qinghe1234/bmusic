@@ -6,5 +6,5 @@ log_msg "upgrade_callback: begin"
 write_env_file
 stop_app
 start_app
-log_msg "upgrade_callback: healthy on port ${PORT}"
+log_msg "upgrade_callback: healthy on gateway socket"
 exit 0

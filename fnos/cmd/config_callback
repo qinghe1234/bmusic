@@ -3,8 +3,8 @@ set -uo pipefail
 . "$(dirname "$0")/common.sh"
 
 log_msg "config_callback: begin"
-write_env_file
+write_env_file 1
 stop_app
 start_app
-log_msg "config_callback: healthy on port ${PORT}"
+log_msg "config_callback: healthy on gateway socket"
 exit 0
